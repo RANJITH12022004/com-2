@@ -924,15 +924,15 @@
 
   async function exportAuditPdf() {
     if (!window.RLEPermissions.canViewAudit(currentUser)) {
-      setStatus('You do not have permission to export audit trails.', 'error');
+      setStatus('You do not have permission to download audit trails.', 'error');
       return;
     }
     try {
       const filters = getAuditFilters();
       const countHint = auditCache.length ? ` (${auditCache.length} rows)` : '';
       startBusyProgressAnimation(
-        'Exporting audit PDF',
-        `Building A4 portrait audit trail${countHint}. Large exports can take several minutes…`,
+        'Downloading audit PDF',
+        `Building A4 portrait audit trail${countHint}. Large downloads can take several minutes…`,
         { ceiling: 93, step: 1, intervalMs: 900 }
       );
       const result = await window.apiBridge.audit.download({ filters });
@@ -941,11 +941,11 @@
         redirectToLogin('Session expired. Please sign in again.');
         return;
       }
-      await finishBusyProgress(result.ok ? 'Audit PDF ready.' : (result.error || 'Export failed.'), { ok: result.ok });
-      setStatus(window.apiBridge.messageFromResult(result, 'Audit PDF exported.'), result.ok ? 'success' : 'error');
+      await finishBusyProgress(result.ok ? 'Audit PDF ready.' : (result.error || 'Download failed.'), { ok: result.ok });
+      setStatus(window.apiBridge.messageFromResult(result, 'Audit PDF downloaded.'), result.ok ? 'success' : 'error');
     } catch (error) {
-      await finishBusyProgress(error.message || 'Audit export failed.', { ok: false });
-      setStatus(error.message || 'Audit export failed.', 'error');
+      await finishBusyProgress(error.message || 'Audit download failed.', { ok: false });
+      setStatus(error.message || 'Audit download failed.', 'error');
     }
   }
 

@@ -41,7 +41,7 @@ python scripts/deploy_desktop_api_pi.py --host 192.168.1.33 --app-name "Tap Dens
 | Method | Endpoint | Permission |
 |--------|----------|------------|
 | GET | `/api/desktop/v1/members` | `user-manage` |
-| POST | `/api/desktop/v1/members` | `user-add` |
+| POST | `/api/desktop/v1/members` | **403** — profile create not allowed from desktop client (create on-machine kiosk only) |
 | GET | `/api/desktop/v1/members/<id>` | `user-manage` or self |
 | PUT | `/api/desktop/v1/members/<id>` | `user-manage` or self (self: name/password only) |
 | DELETE | `/api/desktop/v1/members/<id>` | `user-delete` + `X-Approval-Verify-Token` |
@@ -87,8 +87,20 @@ This avoids overwriting the kiosk's shared `current_user.json` session file.
 | `perm_profile_admin` | `user-manage`, `user-add`, `user-delete`, … |
 | `perm_recipe_manage` | `recipe-manage`, `recipe-list`, `recipe-edit` |
 | `perm_recipe_approve` | `recipe-approve` |
+| `perm_export_usb` | `export-usb` |
+| `perm_export_approve` | `export-approve` |
 
 Factory role bypasses all checks server-side.
+
+### Desktop audit action strings (PDF paths)
+
+| Client action | Audit `action` |
+|---------------|----------------|
+| Preview report PDF (`purpose=view`) | `Report previewed` |
+| Download / sync / ZIP report PDF | `Report downloaded` |
+| Audit trail PDF download | `Audit trail downloaded` |
+
+USB export on the physical kiosk still uses `Reports exported` / `Audit trail exported`.
 
 ## Deploy to production Pi
 
@@ -116,11 +128,12 @@ sudo systemctl restart kiosk-bridge
 
 | Feature | Gated by |
 |---------|----------|
-| Reports tab / export | `reports-view` / `perm_reports_view` |
-| Audit tab / export | `audit-view` / `perm_audit_view` |
+| Reports tab / download | `reports-view` / `perm_reports_view` |
+| Audit tab / download | `audit-view` / `perm_audit_view` |
 | Sync new files | reports-view **or** audit-view |
-| Profiles tab | `user-manage` / profile admin card |
-| Recipes tab (webview) | `recipe-list` / `recipe-manage` |
+| Profiles tab (edit/unlock/enable/disable only; no Add User) | `user-manage` / `perm_profile_admin` |
+| Recipes tab (webview) | `recipe-list` / `recipe-manage` / `perm_recipe_manage` |
+| Settings (Auto Backup) | `export-usb` / `perm_export_usb` (Factory always) |
 
 User permissions refresh via `GET /auth/me` on dashboard load; cached in `sessionStorage` per device id.
 
