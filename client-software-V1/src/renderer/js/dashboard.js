@@ -513,6 +513,10 @@
 
   function summarizeSyncResult(result) {
     if (!result || !result.ok || !result.data) {
+      if (result && result.deferred) {
+        return result.error
+          || 'Machine is offline. Auto backup will resume when it reconnects.';
+      }
       return result && result.error ? result.error : 'Sync failed.';
     }
 
@@ -1100,13 +1104,21 @@
   });
 
   window.apiBridge.sync.onScheduledFinished((result) => {
-    setSyncProgress(100, summarizeSyncResult(result));
-    setStatus(summarizeSyncResult(result), result && result.ok ? 'success' : 'error');
+    const message = summarizeSyncResult(result);
+    const deferred = Boolean(result && result.deferred);
+    // Offline deferrals never open the busy overlay — avoid flashing a fake progress UI.
+    if (deferred && !syncOverlay.classList.contains('active')) {
+      setStatus(message, 'error');
+      loadSchedule();
+      return;
+    }
+    setSyncProgress(100, message);
+    setStatus(message, result && result.ok ? 'success' : 'error');
     setTimeout(() => {
       syncOverlay.classList.remove('active');
       loadSyncState();
       loadSchedule();
-    }, 900);
+    }, deferred ? 600 : 900);
   });
 
   loadSelectedDevice().then(async () => {

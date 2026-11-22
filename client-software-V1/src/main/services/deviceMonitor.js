@@ -2,6 +2,7 @@ const { EventEmitter } = require('node:events');
 const { probeDeviceHealth } = require('./deviceHealth');
 
 const DEFAULT_POLL_MS = 15000;
+const OFFLINE_POLL_MS = 45000;
 const FAST_POLL_MS = 5000;
 const FAST_POLL_DURATION_MS = 120000;
 
@@ -82,7 +83,16 @@ class DeviceMonitor extends EventEmitter {
         this.emit('error', error);
       }
 
-      const interval = Date.now() < this.fastPollUntil ? FAST_POLL_MS : DEFAULT_POLL_MS;
+      let interval = DEFAULT_POLL_MS;
+      if (Date.now() < this.fastPollUntil) {
+        interval = FAST_POLL_MS;
+      } else {
+        const statuses = Object.values(this.snapshot || {});
+        const allOffline = statuses.length > 0 && statuses.every((entry) => entry && entry.online === false);
+        if (allOffline) {
+          interval = OFFLINE_POLL_MS;
+        }
+      }
       this.schedulePoll(interval);
     }, delayMs);
   }
