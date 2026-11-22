@@ -1,0 +1,12 @@
+[Unit]
+Description=Run CFR kiosk health check every minute
+ConditionPathExists=/etc/kiosk/active.env
+
+[Timer]
+OnBootSec=45
+OnUnitActiveSec=1min
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+{
+  "lastValidationDate": "10-07-2026",
+  "companyName": "MSN LABS",
+  "companyLocation": "QC BLOCK-C",
+  "serialNo": "2606401",
+  "modelNo": "RFT-2B",
+  "instrumentId": ".",
+  "firmware": "RD-TDT v1.0.0",
+  "installedBy": "qqq",
+  "maxRecipes": 150,
+  "maxUsers": 10,
+  "maxAdmins": 2,
+  "maxSupervisors": 3,
+  "biometricEnabled": true,
+  "passwordResetPeriodDays": 30,
+  "autoLogoutMinutes": 0,
+  "nextValidationDate": "10-07-2027",
+  "maxQa": 50,
+  "dueIntervalMonths": 6,
+  "dueKind": "validation",
+  "installationDate": "2026-10-16"
+}

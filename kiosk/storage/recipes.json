@@ -1,0 +1,40 @@
+[
+  {
+    "name": "TEST",
+    "productName": "TEST",
+    "batchNumber": "",
+    "sampleSize": 10,
+    "parameters": {
+      "Thickness": "10"
+    },
+    "parameterSamples": {
+      "Thickness": 10
+    },
+    "parameterTolerances": {
+      "Thickness": {
+        "notLessThan": 5,
+        "notMoreThan": null,
+        "nominal": 10,
+        "plausibility": "absolute"
+      }
+    },
+    "hardnessRange": "500",
+    "unit": "Newton (N)",
+    "distanceUnit": "mm",
+    "weightUnit": "gm",
+    "shape": "other",
+    "customShapeName": "TRIANGLE",
+    "conversionFactor": null,
+    "mode": "auto",
+    "delay": "",
+    "createdAt": "2026-11-07T07:14:36.842Z",
+    "lastUsed": "2026-11-07T07:14:36.851Z",
+    "id": 1,
+    "recipeApprovalStatus": "approved",
+    "recipeApprovedAt": "2026-11-07T12:44:36",
+    "recipeApprovedBy": "Factory (factory)",
+    "recipeApprovedByUsername": "rlerlt",
+    "recipeApprovalRemarks": "",
+    "status": "active"
+  }
+]

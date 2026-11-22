@@ -1,0 +1,2604 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <!-- Fixed for 1024x600 7-inch display -->
+    <meta name="viewport"
+        content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tablet Disintegration Tester</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+    <link rel="stylesheet" href="/styles.css?v=70" id="app-main-css"
+        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=70&r='+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
+</head>
+
+<body>
+    <!-- Login Screen -->
+    <div class="screen active" id="page-login">
+        <div class="centered-content">
+            <img alt="RAISE Logo" class="login-logo" src="./assets/rle_logo.png" />
+            <h2 class="welcome-text">Tablet Disintegration Tester</h2>
+            <div class="login-form-box">
+                <input class="login-input" placeholder="User/Employee ID:" type="text" id="login-uid"
+                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)" />
+                <input class="login-input" placeholder="Password:" type="password" id="login-pwd"
+                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)" />
+                <button type="button" class="login-btn" id="login-btn" onclick="login()">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="2.5">
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                        <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                    <span>Login</span>
+                </button>
+
+                <!-- Or divider -->
+                <div class="login-divider" id="login-divider">
+                    <span class="login-divider-line"></span>
+                    <span class="login-divider-text">or</span>
+                    <span class="login-divider-line"></span>
+                </div>
+
+                <!-- Fingerprint biometrics -->
+                <button type="button" id="login-biometric-btn" class="login-biometric-btn" onclick="loginBiometric()">
+                    <div class="biometric-icon">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M18.9 7a8 8 0 0 0-5.3-3.8A8 8 0 0 0 4 12"></path>
+                            <path d="M12 20a8 8 0 0 0 8-8 4.5 4.5 0 0 0-1-2.8"></path>
+                            <path d="M9.1 4.6A8 8 0 0 0 4.5 9.4"></path>
+                            <path d="M12 12a4 4 0 0 0-4 4"></path>
+                            <path d="M16 12a4 4 0 0 1-4 4"></path>
+                            <path d="M12 16v4"></path>
+                            <path d="M12 8a4 4 0 0 1 4 4"></path>
+                            <path d="M8 12a4 4 0 0 1 4-4"></path>
+                        </svg>
+                    </div>
+                    <span>Use Biometrics</span>
+                </button>
+
+                <div class="login-footer-info" id="login-footer-info">
+                    Model: <span id="login-footer-model-no"></span> | Serial: <span id="login-footer-serial-no"></span>
+                </div>
+                <span class="login-footer-link" style="cursor: default;">https://www.raiselabequip.com</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Generic App Message Modal (global, works on login + app) -->
+    <div id="app-modal-overlay" class="modal-overlay" style="display: none;">
+        <div class="role-modal">
+            <h3 id="app-modal-title">Message</h3>
+            <p id="app-modal-message"></p>
+            <div class="role-modal-buttons" id="app-modal-buttons">
+                <button type="button" class="btn-role-select btn-role-user" onclick="closeAppModal()">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Procedure Modal (Validation instructions) -->
+    <div id="procedure-modal" class="validation-modal-overlay" style="display: none;">
+        <div class="validation-modal-content">
+            <h2 id="procedure-modal-title" class="calibration-modal-title">Procedure</h2>
+            <div id="procedure-modal-steps" class="calibration-steps-box"></div>
+            <div class="validation-question-container">
+                <p class="validation-question-text">Do you want to proceed?</p>
+                <div class="validation-buttons">
+                    <button class="btn-validation-no" onclick="closeProcedureModal()">NO</button>
+                    <button class="btn-validation-yes" onclick="confirmProcedureModal()">YES</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="biometric-progress-overlay" class="modal-overlay" style="display: none;">
+        <div class="role-modal biometric-progress-modal">
+            <div class="bio-enroll-steps" id="bio-enroll-steps" style="display: none;">
+                <div class="bio-enroll-step" data-step="1"><span class="bio-step-num">1</span><span class="bio-step-label">First scan</span></div>
+                <div class="bio-enroll-step-line" aria-hidden="true"></div>
+                <div class="bio-enroll-step" data-step="2"><span class="bio-step-num">2</span><span class="bio-step-label">Second scan</span></div>
+            </div>
+            <div class="bio-finger-stage" id="bio-finger-stage" style="display: none;">
+                <div class="bio-finger-scanner" aria-hidden="true"></div>
+                <div class="bio-finger-icon" id="bio-finger-icon" aria-hidden="true">
+                    <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18.9 7a8 8 0 0 0-5.3-3.8A8 8 0 0 0 4 12"></path>
+                        <path d="M12 20a8 8 0 0 0 8-8 4.5 4.5 0 0 0-1-2.8"></path>
+                        <path d="M9.1 4.6A8 8 0 0 0 4.5 9.4"></path>
+                        <path d="M12 12a4 4 0 0 0-4 4"></path>
+                    </svg>
+                </div>
+            </div>
+            <h3 id="biometric-progress-title">Register Fingerprint</h3>
+            <p id="biometric-progress-message" class="section-subtitle">Place finger now.</p>
+            <p id="biometric-progress-hint" class="bio-enroll-hint"></p>
+            <div id="biometric-progress-spinner" class="biometric-progress-spinner" aria-hidden="true" style="display: none;"></div>
+            <div class="role-modal-buttons">
+                <button type="button" id="biometric-progress-retry-btn" class="btn-role-select btn-role-user" style="display: none;" onclick="retryBiometricProgress()">Try again</button>
+                <button type="button" class="btn-role-select btn-role-cancel" onclick="cancelBiometricProgress()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Generic loading overlay (export progress, long-running ops) -->
+    <div id="app-loading-overlay" class="modal-overlay" style="display: none;">
+        <div class="role-modal app-loading-modal">
+            <h3 id="app-loading-title">Working...</h3>
+            <p id="app-loading-message" class="section-subtitle">Please wait.</p>
+            <div id="app-loading-spinner" class="biometric-progress-spinner" aria-hidden="true"></div>
+            <div id="app-loading-progress-wrap" class="app-loading-progress-wrap" style="display:none;">
+                <div class="app-loading-progress-track">
+                    <div id="app-loading-progress-bar" class="app-loading-progress-bar" style="width:0%;"></div>
+                </div>
+                <div class="app-loading-progress-pct" id="app-loading-progress-pct">0%</div>
+            </div>
+            <p id="app-loading-detail" class="app-loading-detail" style="opacity:0.85; font-size:0.85rem; margin-top:6px;"></p>
+            <div class="role-modal-buttons" id="app-loading-buttons">
+                <button type="button" id="app-loading-cancel-btn" class="btn-role-select btn-role-cancel" onclick="cancelLoadingOverlay()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Test / validation completion: Pass-Fail + remarks → approve → report preview -->
+    <div id="test-run-completion-overlay" class="modal-overlay" style="display: none;">
+        <div class="role-modal" style="max-width: 420px;">
+            <h3>Test complete</h3>
+            <p class="section-subtitle" style="margin-bottom: 0.75rem;">After the test, enter Pass or Fail and remarks here. Reviewer or Admin verification applies when you submit to approve and open the report.</p>
+            <div id="test-run-completion-passfail-single" class="form-group test-run-completion-passfail-group" style="margin: 0.75rem 0;">
+                <span class="test-run-completion-passfail-label">Outcome</span>
+                <div class="test-run-completion-passfail-cards" role="radiogroup" aria-label="Pass or Fail">
+                    <label class="test-run-completion-card-wrap">
+                        <input type="radio" name="test-run-completion-pass-fail" value="PASS" checked class="test-run-completion-pf-input">
+                        <span class="test-run-completion-card">Pass</span>
+                    </label>
+                    <label class="test-run-completion-card-wrap">
+                        <input type="radio" name="test-run-completion-pass-fail" value="FAIL" class="test-run-completion-pf-input">
+                        <span class="test-run-completion-card">Fail</span>
+                    </label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="test-run-completion-remarks">Remarks</label>
+                <textarea id="test-run-completion-remarks" class="input-field" rows="3" placeholder="Remarks"></textarea>
+            </div>
+            <p id="test-run-completion-error" class="section-subtitle" style="display: none; color: #f66; margin-top: 0.5rem;"></p>
+            <div class="role-modal-buttons" style="margin-top: 14px; flex-direction: column; gap: 8px;">
+                <button type="button" class="btn-role-select btn-role-user" onclick="confirmTestRunCompletionApproval()">Submit and open report</button>
+                <button type="button" class="btn-role-select btn-role-cancel" onclick="skipTestRunCompletionToReport()">View report without approval</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- USB pendrive picker (shown when multiple external pendrives are detected) -->
+    <div id="usb-picker-overlay" class="modal-overlay" style="display: none;">
+        <div class="role-modal usb-picker-modal">
+            <h3>Choose Pendrive</h3>
+            <p class="section-subtitle">Multiple external pendrives are connected. Pick one to export to.</p>
+            <div id="usb-picker-list" class="usb-picker-list"></div>
+            <div class="role-modal-buttons">
+                <button type="button" class="btn-role-select btn-role-cancel" onclick="cancelUsbPicker()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="app-container" style="display: none;">
+        <aside class="sidebar">
+            <div class="user-profile" onclick="goToPage('user-profile')" style="cursor: pointer;">
+                <div class="user-avatar">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round" style="color: var(--icon-profile, #60a5fa);">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                        <circle cx="12" cy="7" r="4"></circle>
+                    </svg>
+                    <span>Profiles</span>
+                </div>
+            </div>
+            <nav class="nav-menu">
+                <button type="button" class="nav-item active" data-page="home" data-rbac-nav="dashboard">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                        <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                    </svg>
+                    <span>Home</span>
+                </button>
+                <button type="button" class="nav-item" data-page="validate" data-rbac-nav="validation-test">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                    </svg>
+                    <span>Validate</span>
+                </button>
+                <button type="button" class="nav-item" data-page="reports" data-rbac-nav="reports-view">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                        <line x1="16" y1="13" x2="8" y2="13"></line>
+                        <line x1="16" y1="17" x2="8" y2="17"></line>
+                        <polyline points="10 9 9 9 8 9"></polyline>
+                    </svg>
+                    <span>Reports</span>
+                </button>
+                <button type="button" class="nav-item" data-page="settings" data-rbac-nav="settings">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path
+                            d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+                        </path>
+                    </svg>
+                    <span>Settings</span>
+                </button>
+                <button type="button" class="nav-item logout-btn" onclick="logout()" title="Logout">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                        stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                        <polyline points="16 17 21 12 16 7"></polyline>
+                        <line x1="21" y1="12" x2="9" y2="12"></line>
+                    </svg>
+                    <span>Logout</span>
+                </button>
+            </nav>
+        </aside>
+
+        <main class="main-content">
+            <header class="app-header">
+                <div class="header-left">
+                    <img id="header-logo" src="./assets/rle_logo.png" alt="Raise Lab Equipment" class="company-logo"
+                        onclick="goToPage('home')" style="cursor: pointer;">
+                    <div id="header-back-btn" class="header-back-btn" onclick="goBack()"
+                        style="display: none; cursor: pointer;" title="Back">
+                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="19" y1="12" x2="5" y2="12"></line>
+                            <polyline points="12 19 5 12 12 5"></polyline>
+                        </svg>
+                    </div>
+                </div>
+                <h1 class="page-title" id="header-title">Disintegration Tester</h1>
+                <div class="header-right">
+                    <div class="datetime">
+                        <span id="current-time">--:--:--</span>
+                        <span id="current-date">--/--/----</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="page-content">
+                                                                <!-- Home Page: DT Test Dashboard — 1024x600 landscape -->
+                <div class="page active" id="page-home">
+                    <div class="dt-dashboard" id="dt-dashboard">
+                        <div style="position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:12px 16px 0;pointer-events:none;">
+                            <img src="./assets/rle_logo.png" alt="Logo" style="height:48px;width:auto;pointer-events:auto;cursor:pointer;" onclick="goToPage('home')">
+                            <div style="text-align:center;flex:1;">
+                                <div class="dt-dash-product-names" id="dashboard-product-names"></div>
+                            </div>
+                            <div id="dashboard-datetime" style="color:#fff;font-weight:700;display:flex;align-items:center;gap:8px;">
+                                <span id="dashboard-current-time">--:--:--</span>
+                                <span style="opacity:0.5;">|</span>
+                                <span id="dashboard-current-date">--/--/----</span>
+                            </div>
+                        </div>
+
+                        <div style="position:absolute;left:50%;top:84px;transform:translateX(calc(-50% - 240px));z-index:10;display:flex;gap:147px;">
+                            <button type="button" id="timer-btn-1" class="dt-mode-btn" onclick="dtSelectMode(1,'timer')">Timer</button>
+                            <button type="button" id="manual-btn-1" class="dt-mode-btn is-active" onclick="dtSelectMode(1,'manual')" style="margin-left:-20px;">Manual</button>
+                        </div>
+
+                        <div style="position:absolute;left:50%;top:84px;transform:translateX(calc(-50% + 207px));z-index:10;display:flex;gap:147px;">
+                            <button type="button" id="timer-btn-2" class="dt-mode-btn" onclick="dtSelectMode(2,'timer')">Timer</button>
+                            <button type="button" id="manual-btn-2" class="dt-mode-btn is-active" onclick="dtSelectMode(2,'manual')" style="margin-left:-20px;">Manual</button>
+                        </div>
+
+                        <div id="probe-1" style="position:absolute;left:30px;top:70%;transform:translateY(-50%);z-index:5;">
+                            <div class="probe-circle">
+                                <div class="probe-temp" id="dash-ext1">--</div>
+                                <div class="probe-text" style="font-weight:700;">External</div>
+                            </div>
+                        </div>
+
+                        <div id="basket1-wrapper" style="position:absolute;left:70px;top:62%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;">
+                            <div style="text-align:center;margin-top:-80px;margin-bottom:5px;">
+                                <div style="color:#9ca3af;font-size:16px;margin-bottom:2px;font-weight:700;">Run Time</div>
+                                <div id="timer1" class="glow" style="color:#fff;font-size:24px;letter-spacing:0.5px;font-weight:700;line-height:1.1;">00:00:00</div>
+                            </div>
+                            <div class="basket-container" id="basket1-container" style="position:relative;" onclick="dtHandleBasketTap(1, event)">
+                                <div class="center-temp" id="temp1">--</div>
+                            </div>
+                            <div style="color:#fff;font-size:18px;margin-top:12px;font-weight:700;">Basket 1</div>
+                            <div id="heater1" class="dt-heater-ind is-off" style="pointer-events:none;opacity:0.6;margin-top:8px;">
+                                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                                <span style="font-size:11px;color:#6b7280;margin-top:2px;font-weight:700;">Heater Off</span>
+                            </div>
+                            <button type="button" id="start1" class="dt-start-btn" onclick="dtDashboardStart(1)">Preheat</button>
+                        </div>
+
+                        <div id="dashboard-mode-wrapper" style="position:absolute;left:50%;top:62%;transform:translate(calc(-50% - 40px), calc(-50% + 50px));z-index:10;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:auto;">
+                            <button type="button" id="dashboard-mode-btn" class="recipe-button-main" onclick="showRecipeModeMenu()" style="margin-top:10px;transform:translateX(27px);">
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+                                <span>Recipe</span>
+                            </button>
+                            <div id="dashboard-temp-btn" class="recipe-button-main" style="padding:8px 16px;background:linear-gradient(135deg, #f59e0b 0%, #d97706 100%);border:3px solid #fbbf24;display:flex;flex-direction:column;align-items:center;justify-content:center;transform:translate(33px, 90px);min-width:200px;overflow:hidden;pointer-events:none;cursor:default;box-shadow:0 4px 15px rgba(245,158,11,0.4), inset 0 1px 0 rgba(255,255,255,0.2);">
+                                <div style="font-size:11px;opacity:0.95;text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;font-weight:600;">Bath Temp</div>
+                                <div style="font-size:22px;font-weight:700;display:flex;align-items:center;gap:6px;">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path></svg>
+                                    <span id="dashboard-temp-bath">--</span>
+                                    <span style="font-size:14px;opacity:0.9;">°C</span>
+                                </div>
+                                <!-- mirrors: both baskets share the same bath setpoint -->
+                                <span id="dashboard-temp-1" style="display:none;">--</span>
+                                <span id="dashboard-temp-2" style="display:none;">--</span>
+                            </div>
+                        </div>
+
+                        <div id="basket2-wrapper" style="position:absolute;left:520px;top:62%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;">
+                            <div style="text-align:center;margin-top:-80px;margin-bottom:5px;">
+                                <div style="color:#9ca3af;font-size:16px;margin-bottom:2px;font-weight:700;">Run Time</div>
+                                <div id="timer2" class="glow" style="color:#fff;font-size:24px;letter-spacing:0.5px;font-weight:700;line-height:1.1;">00:00:00</div>
+                            </div>
+                            <div class="basket-container" id="basket2-container" style="position:relative;" onclick="dtHandleBasketTap(2, event)">
+                                <div class="center-temp" id="temp2">--</div>
+                            </div>
+                            <div style="color:#fff;font-size:18px;margin-top:12px;font-weight:700;">Basket 2</div>
+                            <div id="heater2" class="dt-heater-ind is-off" style="pointer-events:none;opacity:0.6;margin-top:8px;">
+                                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+                                <span style="font-size:11px;color:#6b7280;margin-top:2px;font-weight:700;">Heater Off</span>
+                            </div>
+                            <button type="button" id="start2" class="dt-start-btn" onclick="dtDashboardStart(2)">Preheat</button>
+                        </div>
+
+                        <div id="probe-2" style="position:absolute;right:50px;top:70%;transform:translateY(-50%);z-index:5;">
+                            <div class="probe-circle">
+                                <div class="probe-temp" id="dash-ext2">--</div>
+                                <div class="probe-text" style="font-weight:700;">External</div>
+                            </div>
+                        </div>
+                    </div>
+
+<!-- Recipe mode menu -->
+                    <div id="recipe-mode-menu-modal" class="modal-overlay" style="display:none;">
+                        <div class="role-modal" style="max-width:420px;">
+                            <h3>Recipe Management</h3>
+                            <p class="section-subtitle" style="margin-bottom:12px;">Choose an action</p>
+                            <div class="role-modal-buttons" style="flex-direction:column;gap:12px;">
+                                <button type="button" class="btn-role-select btn-role-user" onclick="dtNavigateLoadRecipe()">Load Recipe</button>
+                                <button type="button" class="btn-role-select btn-role-qa" onclick="dtNavigateCreateRecipe()">Create Recipe</button>
+                                <button type="button" class="btn-role-select btn-role-cancel" onclick="hideRecipeModeMenu()">Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Beaker select modal (recipe load / calibration) -->
+                    <div id="dt-beaker-select-modal" class="modal-overlay" style="display:none;">
+                        <div class="role-modal" style="max-width:560px;">
+                            <h3 id="dt-beaker-select-title">Select Beaker</h3>
+                            <p class="section-subtitle" id="dt-beaker-select-sub"></p>
+                            <div class="dt-beaker-select-grid">
+                                <button type="button" class="beaker-select-btn" data-beaker="1" onclick="dtPickBeaker(1)">Beaker 1</button>
+                                <button type="button" class="beaker-select-btn" data-beaker="2" onclick="dtPickBeaker(2)">Beaker 2</button>
+                                <button type="button" class="beaker-select-btn" data-beaker="both" id="dt-beaker-both-btn" onclick="dtPickBeaker('both')">Both</button>
+                            </div>
+                            <div class="role-modal-buttons" style="margin-top:16px;">
+                                <button type="button" class="btn-role-select btn-role-cancel" onclick="dtCloseBeakerSelect()">Cancel</button>
+                                <button type="button" class="btn-role-select btn-role-user" id="dt-beaker-proceed-btn" onclick="dtConfirmBeakerSelect()" style="display:none;">Proceed</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+<!-- Quick Test -->
+                <div class="page dt-setup-form-page" id="page-quick-test">
+                    <div class="dt-recipe-shell create-recipe-step1-page dt-create-recipe-page dt-quick-test-page">
+                        <div class="dt-recipe-scroll" id="dt-qt-scroll">
+                            <div class="dt-recipe-block">
+                                <h2 class="section-title" id="dt-qt-title">Quick Test</h2>
+                                <p class="section-subtitle" id="dt-qt-subtitle">Enter product, batch and mode to begin. Media and mesh are optional.</p>
+                            </div>
+                            <div class="dt-recipe-block">
+                                <label class="dt-recipe-label" for="dt-qt-name">Product name</label>
+                                <input type="text" id="dt-qt-name" class="input-field dt-recipe-name-input"
+                                    placeholder="e.g. Paracetamol 500 mg"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+
+                            <div class="dt-recipe-block">
+                                <div class="dt-recipe-label-row">
+                                    <span class="dt-recipe-label">Test mode</span>
+                                    <span class="dt-recipe-label-hint">How the run ends</span>
+                                </div>
+                                <div class="dt-recipe-mode-grid" role="radiogroup" aria-label="Test mode">
+                                    <label class="dt-recipe-mode-card is-active" data-mode="manual" id="qt-mode-manual">
+                                        <input type="radio" name="qt-mode-ui" id="qt-mode-manual-radio" value="manual" checked
+                                            onchange="dtSelectQuickTestMode('manual')">
+                                        <span class="dt-recipe-mode-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M18 11V6a2 2 0 0 0-4 0v5"></path>
+                                                <path d="M14 10V4a2 2 0 0 0-4 0v8"></path>
+                                                <path d="M10 10.5V6a2 2 0 0 0-4 0v8"></path>
+                                                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0"></path>
+                                            </svg>
+                                        </span>
+                                        <span class="dt-recipe-mode-copy">
+                                            <strong>Manual</strong>
+                                            <small>Operator stops</small>
+                                        </span>
+                                    </label>
+                                    <label class="dt-recipe-mode-card" data-mode="timer" id="qt-mode-timer">
+                                        <input type="radio" name="qt-mode-ui" id="qt-mode-timer-radio" value="timer"
+                                            onchange="dtSelectQuickTestMode('timer')">
+                                        <span class="dt-recipe-mode-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <circle cx="12" cy="13" r="8"></circle>
+                                                <path d="M12 9v4l2.5 1.5"></path>
+                                                <path d="M9 2h6"></path>
+                                            </svg>
+                                        </span>
+                                        <span class="dt-recipe-mode-copy">
+                                            <strong>Timer</strong>
+                                            <small>Auto-stop</small>
+                                        </span>
+                                    </label>
+                                </div>
+                                <input type="hidden" id="dt-qt-mode" value="manual">
+                            </div>
+
+                            <div class="dt-recipe-block">
+                                <div class="dt-recipe-label-row">
+                                    <span class="dt-recipe-label">Parameters</span>
+                                    <span class="dt-recipe-label-hint" id="dt-qt-params-hint">Batch · media/mesh optional</span>
+                                </div>
+                                <div class="dt-recipe-params-grid create-recipe-form-fields">
+                                    <div class="form-group">
+                                        <label for="dt-qt-batch">Batch number</label>
+                                        <input type="text" id="dt-qt-batch" class="input-field recipe-param-input"
+                                            placeholder="e.g. AF13564w"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                    <div class="form-group" id="dt-qt-duration-row" style="display:none;">
+                                        <label for="dt-qt-duration">Duration (HH:MM:SS)</label>
+                                        <input type="text" id="dt-qt-duration" class="input-field recipe-param-input"
+                                            value="00:30:00" placeholder="00:30:00"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="dt-qt-media">Media</label>
+                                        <input type="text" id="dt-qt-media" class="input-field recipe-param-input"
+                                            placeholder="Optional"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="dt-qt-mesh">Mesh</label>
+                                        <input type="text" id="dt-qt-mesh" class="input-field recipe-param-input"
+                                            placeholder="Optional"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <p class="dt-recipe-hint" id="dt-qt-basket-hint">Beaker 1 — uses dashboard set temperature.</p>
+                        </div>
+
+                        <footer class="dt-recipe-footer quick-test-actions">
+                            <button type="button" class="btn btn-secondary" onclick="dtCancelQuickTest()">Cancel</button>
+                            <button type="button" class="btn btn-primary" id="dt-qt-start-btn" onclick="dtStartQuickRun()">Start Test</button>
+                        </footer>
+                    </div>
+                </div>
+
+                            <!-- Password Expired Reset -->
+                <div class="page" id="page-password-expired-reset">
+                    <div class="add-member-container">
+                        <h2 class="section-title" id="password-reset-page-title">Reset Expired Password</h2>
+                        <p class="section-subtitle" id="password-reset-page-subtitle">Your password has expired. Set a new password to continue.</p>
+                        <div class="add-member-form form-grid">
+                            <div class="form-group full-width">
+                                <label>User ID</label>
+                                <input type="text" id="expired-reset-username" class="input-field input-readonly" readonly tabindex="-1">
+                            </div>
+                            <div class="form-group full-width" id="expired-reset-old-password-wrap">
+                                <label>Current Password</label>
+                                <input type="password" id="expired-reset-old-password" class="input-field"
+                                    placeholder="Enter current password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group full-width">
+                                <label>New Password</label>
+                                <input type="password" id="expired-reset-new-password" class="input-field"
+                                    placeholder="Enter new password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group full-width">
+                                <label>Confirm New Password</label>
+                                <input type="password" id="expired-reset-confirm-password" class="input-field"
+                                    placeholder="Confirm new password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                        </div>
+                        <div class="add-member-actions members-actions-row">
+                            <button class="btn btn-primary" onclick="submitPasswordResetFromLoginPage()">Update Password</button>
+                            <button type="button" class="btn btn-secondary" id="password-reset-cancel-btn" style="display: none;" onclick="cancelProfilePasswordReset()">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+
+                                <!-- Create Recipe — single scroll (CFR compact) -->
+                <div class="page dt-setup-form-page" id="page-create-recipe-step1">
+                    <div class="dt-recipe-shell create-recipe-step1-page dt-create-recipe-page">
+                        <div class="dt-recipe-scroll" id="dt-recipe-scroll">
+                            <div class="dt-recipe-block">
+                                <label class="dt-recipe-label" for="dt-recipe-name">Recipe name</label>
+                                <input type="text" id="dt-recipe-name" class="input-field dt-recipe-name-input"
+                                    placeholder="e.g. Paracetamol 500 mg"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+
+                            <div class="dt-recipe-block">
+                                <div class="dt-recipe-label-row">
+                                    <span class="dt-recipe-label">Test mode</span>
+                                    <span class="dt-recipe-label-hint">How the run ends</span>
+                                </div>
+                                <div class="dt-recipe-mode-grid" role="radiogroup" aria-label="Test mode">
+                                    <label class="dt-recipe-mode-card is-active" data-mode="manual" id="recipe-mode-manual">
+                                        <input type="radio" name="recipe-mode-ui" id="recipe-mode-manual-radio" value="manual" checked
+                                            onchange="dtSelectRecipeMode('manual')">
+                                        <span class="dt-recipe-mode-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M18 11V6a2 2 0 0 0-4 0v5"></path>
+                                                <path d="M14 10V4a2 2 0 0 0-4 0v8"></path>
+                                                <path d="M10 10.5V6a2 2 0 0 0-4 0v8"></path>
+                                                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-4a8 8 0 0 1-8-8 2 2 0 1 1 4 0"></path>
+                                            </svg>
+                                        </span>
+                                        <span class="dt-recipe-mode-copy">
+                                            <strong>Manual</strong>
+                                            <small>Operator stops</small>
+                                        </span>
+                                    </label>
+                                    <label class="dt-recipe-mode-card" data-mode="timer" id="recipe-mode-timer">
+                                        <input type="radio" name="recipe-mode-ui" id="recipe-mode-timer-radio" value="timer"
+                                            onchange="dtSelectRecipeMode('timer')">
+                                        <span class="dt-recipe-mode-icon" aria-hidden="true">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <circle cx="12" cy="13" r="8"></circle>
+                                                <path d="M12 9v4l2.5 1.5"></path>
+                                                <path d="M9 2h6"></path>
+                                            </svg>
+                                        </span>
+                                        <span class="dt-recipe-mode-copy">
+                                            <strong>Timer</strong>
+                                            <small>Auto-stop</small>
+                                        </span>
+                                    </label>
+                                </div>
+                                <input type="hidden" id="dt-recipe-mode" value="manual">
+                            </div>
+
+                            <div class="dt-recipe-block">
+                                <div class="dt-recipe-label-row">
+                                    <span class="dt-recipe-label">Parameters</span>
+                                    <span class="dt-recipe-label-hint">20–55 °C</span>
+                                </div>
+                                <div class="dt-recipe-params-grid create-recipe-form-fields">
+                                    <div class="form-group">
+                                        <label for="dt-recipe-temp">Temperature (°C)</label>
+                                        <input type="text" id="dt-recipe-temp" class="input-field recipe-param-input decimal-input"
+                                            value="37.0" placeholder="37.0" inputmode="decimal" data-decimal-input="true"
+                                            autocomplete="off"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                    <div class="form-group" id="dt-recipe-duration-row" style="display:none;">
+                                        <label for="dt-recipe-duration">Duration (HH:MM:SS)</label>
+                                        <input type="text" id="dt-recipe-duration" class="input-field recipe-param-input"
+                                            value="00:30:00" placeholder="00:30:00"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                        <input type="hidden" id="dt-recipe-dur-min" value="30">
+                                        <input type="hidden" id="dt-recipe-dur-sec" value="0">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="dt-recipe-media">Media</label>
+                                        <input type="text" id="dt-recipe-media" class="input-field recipe-param-input"
+                                            placeholder="Optional"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="dt-recipe-mesh">Mesh</label>
+                                        <input type="text" id="dt-recipe-mesh" class="input-field recipe-param-input"
+                                            placeholder="Optional"
+                                            onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <p class="dt-recipe-hint">Save requires QA or Admin e-signature.</p>
+                        </div>
+
+                        <footer class="dt-recipe-footer quick-test-actions">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('manage-recipes')">Back</button>
+                            <button type="button" class="btn btn-primary" id="create-recipe-save-btn" onclick="dtSaveRecipe()">Save Recipe</button>
+                        </footer>
+                    </div>
+                </div>
+
+
+                <div class="page" id="page-manage-recipes">
+                    <div class="manage-recipes-container">
+                        <div id="manage-recipes-main">
+                        <button class="btn-create-recipe" onclick="startRecipeCreation()">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="12" y1="5" x2="12" y2="19"></line>
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                            </svg>
+                            Create New Recipe
+                        </button>
+                        <div class="recipe-list-container">
+                            <p class="empty-state-message" id="manage-recipes-message">No recipes created yet.</p>
+                            <table class="manage-recipes-table" style="display: none;">
+                                <thead>
+                                    <tr>
+                                        <th>Product Name</th>
+                                        <th>Mode</th>
+                                        <th>Temp °C</th>
+                                        <th>Duration</th>
+                                        <th>Approval</th>
+                                        <th class="actions-col">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="manage-recipes-table-body"></tbody>
+                            </table>
+                        </div>
+                        </div>
+
+                        <!-- Recipe Actions Modal (Edit / Disable / Approve) — Load only from home Load Recipe -->
+                        <div id="recipe-actions-modal-overlay" class="modal-overlay" style="display: none;">
+                            <div class="role-modal">
+                                <h3 id="recipe-actions-modal-title">Recipe</h3>
+                                <div class="role-modal-buttons">
+                                    <button type="button" class="btn-role-select btn-role-qa"
+                                        id="recipe-action-approve-btn" style="display: none;"
+                                        onclick="confirmRecipeAction('approve')">Approve</button>
+                                    <button type="button" class="btn-role-select btn-role-admin"
+                                        id="recipe-action-edit-btn" onclick="confirmRecipeAction('edit')">Edit</button>
+                                    <button type="button" class="btn-role-select btn-role-supervisor"
+                                        id="recipe-action-disable-btn"
+                                        onclick="confirmRecipeAction('disable')">Disable</button>
+                                    <button type="button" class="btn-role-select btn-role-cancel"
+                                        onclick="closeRecipeActionsModal()">Cancel</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="recipe-approve-overlay" class="modal-overlay" style="display: none;">
+                            <div class="role-modal">
+                                <h3>Approve recipe</h3>
+                                <div class="form-group full-width">
+                                    <label for="recipe-approve-remarks">Remarks (optional)</label>
+                                    <textarea id="recipe-approve-remarks" class="input-field" rows="3" placeholder="Approval remarks"></textarea>
+                                </div>
+                                <div class="role-modal-buttons">
+                                    <button type="button" class="btn-role-select btn-role-user" onclick="submitRecipeApprove()">Submit</button>
+                                    <button type="button" class="btn-role-select btn-role-cancel" onclick="closeRecipeApproveModal()">Cancel</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="recipe-disable-overlay" class="modal-overlay" style="display: none;">
+                            <div class="role-modal">
+                                <h3>Disable recipe</h3>
+                                <p class="section-subtitle">Recipe management approval is required to disable this recipe.</p>
+                                <div class="form-group full-width">
+                                    <label for="recipe-disable-remarks">Remarks (optional)</label>
+                                    <textarea id="recipe-disable-remarks" class="input-field" rows="3" placeholder="Disable remarks"></textarea>
+                                </div>
+                                <div class="role-modal-buttons">
+                                    <button type="button" class="btn-role-select btn-role-supervisor" onclick="submitRecipeDisable()">Submit</button>
+                                    <button type="button" class="btn-role-select btn-role-cancel" onclick="closeRecipeDisableModal()">Cancel</button>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Batch Number Modal (for Load Recipe) -->
+                        <div id="batch-number-modal" class="modal-overlay param-config-modal" style="display: none;">
+                            <div class="role-modal">
+                                <h3 class="param-config-modal-title" id="batch-modal-title">Enter Batch Number</h3>
+                                <div class="form-group">
+                                    <label>Batch Number</label>
+                                    <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
+                                </div>
+                                <div class="role-modal-buttons">
+                                    <button type="button" class="btn-role-select btn-role-cancel" onclick="closeBatchNumberModal()">Cancel</button>
+                                    <button type="button" class="btn-role-select btn-role-user" onclick="confirmBatchNumberAndLoad()">Load</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="page" id="page-test-run">
+                    <div class="test-run-page">
+
+                        <!-- TOP BAR: recipe info -->
+                        <div class="tr-header">
+                            <div class="tr-header-block">
+                                <span class="tr-label">Product</span>
+                                <span class="tr-value" id="tr-product-name">--</span>
+                            </div>
+                            <div class="tr-header-block">
+                                <span class="tr-label">Batch</span>
+                                <span class="tr-value" id="tr-batch-number">--</span>
+                            </div>
+                            <div class="tr-header-block">
+                                <span class="tr-label">Set Temp</span>
+                                <span class="tr-value" id="tr-speed">-- °C</span>
+                            </div>
+                            <div class="tr-header-block">
+                                <span class="tr-label">Tubes</span>
+                                <span class="tr-value" id="tr-target-rot">--</span>
+                            </div>
+                            <div class="tr-header-block">
+                                <span class="tr-label">Mode</span>
+                                <span class="tr-value" id="tr-mode">--</span>
+                            </div>
+                            <div class="tr-header-block" id="tr-header-iw1-block">
+                                <span class="tr-label">Initial Weight D1 (gms)</span>
+                                <span class="tr-value" id="tr-initial-weight1">--</span>
+                            </div>
+                            <div class="tr-header-block" id="tr-header-iw2-block">
+                                <span class="tr-label">Initial Weight D2 (gms)</span>
+                                <span class="tr-value" id="tr-initial-weight2">--</span>
+                            </div>
+                        </div>
+
+                        <!-- DT test panel (server-driven) -->
+                        <div id="dt-test-panel" class="dt-test-panel" style="padding:12px 16px;">
+                            <div id="dt-ready-banner" class="section-subtitle" style="display:none;color:#0a7;"></div>
+                            <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
+                                <strong id="dt-run-basket">Basket --</strong>
+                                <span>State: <span id="dt-run-state">--</span></span>
+                                <span>IR: <span id="dt-run-ir">--</span></span>
+                                <span>Min: <span id="dt-run-min">--</span></span>
+                                <span>Max: <span id="dt-run-max">--</span></span>
+                            </div>
+                            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+                                <button type="button" class="btn btn-primary" id="dt-confirm-btn" onclick="dtConfirmStart()" disabled>Waiting…</button>
+                                <button type="button" class="btn btn-secondary" onclick="dtStopTest(false)">Stop &amp; Save</button>
+                                <button type="button" class="btn btn-secondary" onclick="dtStopTest(true)">Abort</button>
+                            </div>
+                            <div id="dt-holes" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+                            <div id="dt-load-recipe-panel" style="display:none;margin-top:12px;" class="form-grid">
+                                <div class="form-group"><label>Recipe</label><span id="dt-load-recipe-name">--</span></div>
+                                <div class="form-group"><label>Basket</label>
+                                    <select id="dt-load-basket" class="input-field"><option value="1">1</option><option value="2">2</option></select>
+                                </div>
+                                <div class="form-group"><label>Tubes</label>
+                                    <select id="dt-load-tubes" class="input-field"><option>1</option><option>3</option><option selected>6</option></select>
+                                </div>
+                                <div class="form-group"><label>Batch</label>
+                                    <input id="dt-load-batch" class="input-field" type="text" onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                </div>
+                                <button type="button" class="btn btn-primary" onclick="dtConfirmLoadRecipe()">Run Recipe</button>
+                            </div>
+                        </div>
+
+                        <!-- MAIN AREA: two drums + center controls -->
+                        <div class="tr-drums-row" id="tr-drums-row" style="display:none;">
+
+                            <!-- DRUM 1 -->
+                            <div class="tr-drum-wrapper" id="tr-drum-wrapper-1">
+                                <div class="tr-drum-shell" id="tr-drum1">
+                                    <div class="tr-drum-inner" id="tr-drum1-inner">
+                                        <svg class="tr-drum-tech-svg" viewBox="0 0 220 220" aria-hidden="true">
+                                            <defs>
+                                                <radialGradient id="drum-face-grad-1" cx="45%" cy="35%" r="70%">
+                                                    <stop offset="0%" stop-color="#d5dbe3"/>
+                                                    <stop offset="65%" stop-color="#b4bdc9"/>
+                                                    <stop offset="100%" stop-color="#97a2b1"/>
+                                                </radialGradient>
+                                                <pattern id="knurl-1" width="6" height="6" patternUnits="userSpaceOnUse">
+                                                    <path d="M0,6 L6,0 M-3,3 L3,-3 M3,9 L9,3" stroke="#5b626b" stroke-width="0.9" fill="none"/>
+                                                </pattern>
+                                                <radialGradient id="center-cap-grad-1" cx="50%" cy="45%" r="70%">
+                                                    <stop offset="0%" stop-color="#d8dde3"/>
+                                                    <stop offset="100%" stop-color="#a6afbb"/>
+                                                </radialGradient>
+                                                <linearGradient id="drum-baffle-grad-1" x1="0%" y1="0%" x2="100%" y2="100%">
+                                                    <stop offset="0%" stop-color="#4a5159"/>
+                                                    <stop offset="45%" stop-color="#8f98a3"/>
+                                                    <stop offset="100%" stop-color="#3d444c"/>
+                                                </linearGradient>
+                                            </defs>
+                                            <circle cx="110" cy="110" r="94" fill="url(#drum-face-grad-1)"/>
+                                            <circle class="drum-line" cx="110" cy="110" r="102"/>
+                                            <circle class="drum-line" cx="110" cy="110" r="94"/>
+                                            <circle class="drum-bolt" cx="110" cy="12" r="4"/>
+                                            <circle class="drum-bolt" cx="195" cy="61" r="4"/>
+                                            <circle class="drum-bolt" cx="195" cy="159" r="4"/>
+                                            <circle class="drum-bolt" cx="110" cy="208" r="4"/>
+                                            <circle class="drum-bolt" cx="25" cy="159" r="4"/>
+                                            <circle class="drum-bolt" cx="25" cy="61" r="4"/>
+                                            <g class="drum-hub-outer" aria-hidden="true">
+                                                <circle cx="110" cy="110" r="30" fill="#c9d0d9" stroke="#2f343b" stroke-width="1.6"/>
+                                                <circle cx="110" cy="110" r="30" fill="none" stroke="url(#knurl-1)" stroke-width="2.2"/>
+                                            </g>
+                                            <g class="drum-baffle" aria-hidden="true" transform="translate(220,0) scale(-1,1)">
+                                                <path fill="url(#drum-baffle-grad-1)" stroke="#1e2329" stroke-width="1" stroke-linejoin="round" d="M 16.92 96.92 A 94 94 0 0 0 35.93 52.13 Q 68 76 87.02 90.72 A 30 30 0 0 1 82.81 97.32 A 52.73 52.73 0 0 0 16.92 96.92 Z"/>
+                                            </g>
+                                            <g aria-hidden="true">
+                                                <circle cx="110" cy="110" r="24" fill="#d0d5dd" stroke="#2f343b" stroke-width="1.5"/>
+                                                <circle cx="110" cy="110" r="24" fill="none" stroke="url(#knurl-1)" stroke-width="2"/>
+                                                <circle cx="110" cy="110" r="18" fill="#d7dce2" stroke="#2f343b" stroke-width="1.4"/>
+                                                <circle cx="110" cy="110" r="13.5" fill="url(#center-cap-grad-1)" stroke="#2f343b" stroke-width="1.2"/>
+                                            </g>
+                                        </svg>
+                                    </div>
+                                </div>
+                                <div class="tr-drum-label">Drum 1</div>
+                                <div class="tr-drum-status" id="tr-status1">Idle</div>
+                            </div>
+
+                            <!-- CENTER CONTROLS -->
+                            <div class="tr-controls">
+                                <div class="tr-center-timer" id="tr-timer">00:00</div>
+                                <button type="button" class="tr-btn tr-btn-start" id="tr-start-btn" onclick="trHandleStartButton()">Initialize</button>
+                                <button type="button" class="tr-btn tr-btn-pause" id="tr-pause-btn" onclick="trPauseTest()" style="display:none;">Pause</button>
+                                <button type="button" class="tr-btn tr-btn-resume" id="tr-resume-btn" onclick="trResumeTest()" style="display:none;">Resume</button>
+                                <button type="button" class="tr-btn tr-btn-dispense" id="tr-dispense-btn" onclick="trDispenseTest()" style="display:none;">Dispense</button>
+                                <button type="button" class="tr-btn tr-btn-stop" id="tr-stop-btn" onclick="trStopTest()">Abort</button>
+                                <div class="tr-progress-wrap">
+                                    <div class="tr-progress-label" id="tr-progress-label">Rotations</div>
+                                    <div class="tr-progress-bg">
+                                        <div class="tr-progress-fill" id="tr-progress-fill" style="width:0%"></div>
+                                    </div>
+                                    <div class="tr-progress-text" id="tr-progress-text">0</div>
+                                </div>
+                            </div>
+
+                            <!-- DRUM 2 -->
+                            <div class="tr-drum-wrapper" id="tr-drum-wrapper-2">
+                                <div class="tr-drum-shell" id="tr-drum2">
+                                    <div class="tr-drum-inner" id="tr-drum2-inner">
+                                        <svg class="tr-drum-tech-svg" viewBox="0 0 220 220" aria-hidden="true">
+                                            <defs>
+                                                <radialGradient id="drum-face-grad-2" cx="45%" cy="35%" r="70%">
+                                                    <stop offset="0%" stop-color="#d5dbe3"/>
+                                                    <stop offset="65%" stop-color="#b4bdc9"/>
+                                                    <stop offset="100%" stop-color="#97a2b1"/>
+                                                </radialGradient>
+                                                <pattern id="knurl-2" width="6" height="6" patternUnits="userSpaceOnUse">
+                                                    <path d="M0,6 L6,0 M-3,3 L3,-3 M3,9 L9,3" stroke="#5b626b" stroke-width="0.9" fill="none"/>
+                                                </pattern>
+                                                <radialGradient id="center-cap-grad-2" cx="50%" cy="45%" r="70%">
+                                                    <stop offset="0%" stop-color="#d8dde3"/>
+                                                    <stop offset="100%" stop-color="#a6afbb"/>
+                                                </radialGradient>
+                                                <linearGradient id="drum-baffle-grad-2" x1="0%" y1="0%" x2="100%" y2="100%">
+                                                    <stop offset="0%" stop-color="#4a5159"/>
+                                                    <stop offset="45%" stop-color="#8f98a3"/>
+                                                    <stop offset="100%" stop-color="#3d444c"/>
+                                                </linearGradient>
+                                            </defs>
+                                            <circle cx="110" cy="110" r="94" fill="url(#drum-face-grad-2)"/>
+                                            <circle class="drum-line" cx="110" cy="110" r="102"/>
+                                            <circle class="drum-line" cx="110" cy="110" r="94"/>
+                                            <circle class="drum-bolt" cx="110" cy="12" r="4"/>
+                                            <circle class="drum-bolt" cx="195" cy="61" r="4"/>
+                                            <circle class="drum-bolt" cx="195" cy="159" r="4"/>
+                                            <circle class="drum-bolt" cx="110" cy="208" r="4"/>
+                                            <circle class="drum-bolt" cx="25" cy="159" r="4"/>
+                                            <circle class="drum-bolt" cx="25" cy="61" r="4"/>
+                                            <g class="drum-hub-outer" aria-hidden="true">
+                                                <circle cx="110" cy="110" r="30" fill="#c9d0d9" stroke="#2f343b" stroke-width="1.6"/>
+                                                <circle cx="110" cy="110" r="30" fill="none" stroke="url(#knurl-2)" stroke-width="2.2"/>
+                                            </g>
+                                            <g class="drum-baffle" aria-hidden="true" transform="translate(220,0) scale(-1,1)">
+                                                <path fill="url(#drum-baffle-grad-2)" stroke="#1e2329" stroke-width="1" stroke-linejoin="round" d="M 16.92 96.92 A 94 94 0 0 0 35.93 52.13 Q 68 76 87.02 90.72 A 30 30 0 0 1 82.81 97.32 A 52.73 52.73 0 0 0 16.92 96.92 Z"/>
+                                            </g>
+                                            <g aria-hidden="true">
+                                                <circle cx="110" cy="110" r="24" fill="#d0d5dd" stroke="#2f343b" stroke-width="1.5"/>
+                                                <circle cx="110" cy="110" r="24" fill="none" stroke="url(#knurl-2)" stroke-width="2"/>
+                                                <circle cx="110" cy="110" r="18" fill="#d7dce2" stroke="#2f343b" stroke-width="1.4"/>
+                                                <circle cx="110" cy="110" r="13.5" fill="url(#center-cap-grad-2)" stroke="#2f343b" stroke-width="1.2"/>
+                                            </g>
+                                        </svg>
+                                    </div>
+                                </div>
+                                <div class="tr-drum-label">Drum 2</div>
+                                <div class="tr-drum-status" id="tr-status2">Idle</div>
+                            </div>
+
+                        </div>
+
+                        <!-- FOOTER -->
+                        <div class="tr-footer">
+                            <div class="tr-footer-note" id="tr-footer-note">Press Initialize to prepare the drums.</div>
+                        </div>
+
+                    </div>
+                </div>
+
+    
+
+                <!-- Disabled Recipes Page -->
+                <div class="page" id="page-disable-recipes">
+                    <div class="manage-recipes-container disable-recipes-page">
+                        <h2 class="section-title">Disabled Recipes</h2>
+                        <p class="section-subtitle">Recipes removed from active use. Enabling requires recipe management approval.</p>
+                        <div class="recipe-list-container">
+                            <p class="empty-state-message" id="disable-recipes-message">No disabled recipes.</p>
+                            <table class="manage-recipes-table disable-recipes-table" style="display: none;">
+                                <thead>
+                                    <tr>
+                                        <th>Product Name</th>
+                                        <th>Mode</th>
+                                        <th>Temp °C</th>
+                                        <th>Disabled By</th>
+                                        <th>Disabled At</th>
+                                        <th class="actions-col">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="disable-recipes-table-body"></tbody>
+                            </table>
+                        </div>
+                        <div class="validation-actions-row">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('settings')">Back</button>
+                            <button type="button" class="btn btn-secondary" onclick="manageRecipes()">Manage Recipes</button>
+                        </div>
+                    </div>
+                    <div id="recipe-enable-overlay" class="modal-overlay" style="display: none;">
+                        <div class="modal-card">
+                            <h2 class="section-title">Enable Recipe</h2>
+                            <p class="section-subtitle">Recipe management approval is required to enable this recipe.</p>
+                            <div class="form-group">
+                                <label for="recipe-enable-remarks">Remarks (optional)</label>
+                                <textarea id="recipe-enable-remarks" class="input-field" rows="3" placeholder="Enable remarks"></textarea>
+                            </div>
+                            <div class="validation-actions-row">
+                                <button type="button" class="btn btn-secondary" onclick="closeRecipeEnableModal()">Cancel</button>
+                                <button type="button" class="btn btn-primary" onclick="submitRecipeEnable()">Continue</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Reports Page -->
+                <div class="page" id="page-reports">
+                    <div class="reports-container reports-page-layout">
+                        <div class="reports-filter-buttons">
+                            <button class="reports-filter-btn reports-filter-test" onclick="filterReports('test')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                    <polyline points="14 2 14 8 20 8"></polyline>
+                                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                                    <polyline points="10 9 9 9 8 9"></polyline>
+                                </svg>
+                                <span>Test Reports</span>
+                            </button>
+                            <button class="reports-filter-btn reports-filter-validation"
+                                onclick="filterReports('validation')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                    <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                                </svg>
+                                <span>Validation Reports</span>
+                            </button>
+                            <button class="reports-filter-btn reports-filter-calibration" type="button"
+                                onclick="filterReports('calibration')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M12 2v2"></path>
+                                    <path d="M12 20v2"></path>
+                                    <path d="M4.93 4.93l1.41 1.41"></path>
+                                    <path d="M17.66 17.66l1.41 1.41"></path>
+                                    <path d="M2 12h2"></path>
+                                    <path d="M20 12h2"></path>
+                                    <path d="M4.93 19.07l1.41-1.41"></path>
+                                    <path d="M17.66 6.34l1.41-1.41"></path>
+                                </svg>
+                                <span>Calibration Reports</span>
+                            </button>
+                            <button class="reports-filter-btn reports-filter-audit" type="button" onclick="filterReports('audit')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                    <polyline points="14 2 14 8 20 8"></polyline>
+                                    <path d="M16 13H8"></path>
+                                    <path d="M16 17H8"></path>
+                                    <path d="M10 9H8"></path>
+                                </svg>
+                                <span>Audit Trails</span>
+                            </button>
+                            <button class="reports-filter-btn reports-filter-export" type="button" onclick="exportFilteredReports()">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="7 10 12 15 17 10"></polyline>
+                                    <line x1="12" y1="15" x2="12" y2="3"></line>
+                                </svg>
+                                <span>Export Reports</span>
+                            </button>
+                            <button class="reports-filter-btn reports-filter-recipes" onclick="viewRecipe()">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+                                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+                                </svg>
+                                <span>View Recipe</span>
+                            </button>
+                        </div>
+                        <div id="audit-filters-bar" class="audit-filters-bar" style="display: none;">
+                            <label>User</label>
+                            <select id="audit-filter-user">
+                                <option value="">All</option>
+                            </select>
+                            <label>Role</label>
+                            <select id="audit-filter-role">
+                                <option value="">All</option>
+                                <option value="Admin">Admin</option>
+                                <option value="Supervisor">Reviewer</option>
+                                <option value="QA">QA</option>
+                                <option value="User">User</option>
+                                <option value="--">--</option>
+                            </select>
+                            <label>Action</label>
+                            <select id="audit-filter-action">
+                                <option value="">All</option>
+                            </select>
+                            <label>From</label>
+                            <input type="date" id="audit-filter-from-date">
+                            <input type="time" id="audit-filter-from-time">
+                            <label>To</label>
+                            <input type="date" id="audit-filter-to-date">
+                            <input type="time" id="audit-filter-to-time">
+                            <button type="button" class="btn btn-primary audit-filter-apply" onclick="applyAuditFiltersAndRefresh()">Apply</button>
+                            <button type="button" class="btn btn-secondary audit-filter-export" onclick="exportAuditTrails()">Export Audit Trails</button>
+                        </div>
+                        <table class="reports-table">
+                            <thead>
+                                <tr id="reports-thead-row">
+                                    <th>SL No</th>
+                                    <th>Report Name</th>
+                                    <th>Creation Time</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reports-table-body">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Export Selection Page -->
+                <div class="page" id="page-export">
+                    <div class="validation-main-container">
+                        <p class="section-subtitle">Select what you want to export</p>
+                        <div class="validation-settings-grid" style="max-width: 600px;">
+                            <button class="settings-card settings-datetime" onclick="exportFromSelection('reports')" style="width: 100%;">
+                                <div class="settings-icon">
+                                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"></path>
+                                        <polyline points="14 2 14 7 19 7"></polyline>
+                                        <line x1="9" y1="12" x2="15" y2="12"></line>
+                                        <line x1="9" y1="16" x2="15" y2="16"></line>
+                                    </svg>
+                                </div>
+                                <h3>Reports</h3>
+                                <p>Export currently filtered report list</p>
+                            </button>
+                            <button id="export-audit-trails-card" class="settings-card settings-recipes" onclick="exportFromSelection('audit')" style="width: 100%;">
+                                <div class="settings-icon">
+                                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                                        <line x1="7" y1="9" x2="17" y2="9"></line>
+                                        <line x1="7" y1="13" x2="17" y2="13"></line>
+                                        <line x1="7" y1="17" x2="13" y2="17"></line>
+                                    </svg>
+                                </div>
+                                <h3>Audit Trails</h3>
+                                <p>Export filtered audit trail entries</p>
+                            </button>
+                        </div>
+                        <div class="validation-actions-row" style="margin-top: 32px;">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('reports')">Back to Reports</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Report Preview Page -->
+                <div class="page" id="page-report-preview">
+                    <div class="reports-container">
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report. You cannot leave or log out until approved. If power is interrupted while a report awaits approval, the system auto-approves it with remarks “power interruption”.</div>
+                        <div class="report-preview-container report-print-template" id="report-content">
+                            <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
+                            <div id="report-legacy-preview">
+                            <h1>RAISE LAB EQUIPMENT</h1>
+                            <h2>FRIABILITY TESTER - TEST REPORT</h2>
+                            <h2 id="report-company-name">COMPANY NAME</h2>
+                            <table class="report-ident-table">
+                                <tr>
+                                    <th>Model No</th>
+                                    <td id="report-model-no"></td>
+                                    <th>Serial No</th>
+                                    <td id="report-serial-no"></td>
+                                </tr>
+                                <tr>
+                                    <th>Location</th>
+                                    <td id="report-location"></td>
+                                    <th>Instrument No</th>
+                                    <td id="report-instrument-no"></td>
+                                </tr>
+                                <tr>
+                                    <th>Last Validation Date</th>
+                                    <td id="report-previous-val"></td>
+                                    <th>Next Validation Due</th>
+                                    <td id="report-next-validation"></td>
+                                </tr>
+                            </table>
+                            <!-- Validation details (shown only for validation reports) -->
+                            <div id="report-validation-calibration-section" style="display: none;">
+                                <h3 id="report-validation-calibration-title">VALIDATION DETAILS</h3>
+                                <table class="report-ident-table" id="report-validation-calibration-table">
+                                    <tbody id="report-validation-calibration-body"></tbody>
+                                </table>
+                            </div>
+                            <div id="report-test-sections">
+                                <h3>TEST INFORMATION</h3>
+                                <table class="report-info-table">
+                                    <tr>
+                                        <th>PRODUCT NAME</th>
+                                        <td id="report-product-name" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>BATCH NO</th>
+                                        <td id="report-batch-number" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>MEDIA</th>
+                                        <td id="report-media" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>MESH</th>
+                                        <td id="report-mesh" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>REPORT/TEST START</th>
+                                        <td id="report-test-start"></td>
+                                        <th>GENERATED</th>
+                                        <td id="report-generated"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>TEST STATUS</th>
+                                        <td id="report-test-status" colspan="3"></td>
+                                    </tr>
+                                </table>
+                                <h3>TEST DATA</h3>
+                                <table class="report-test-data-table" id="report-test-data-table">
+                                    <thead>
+                                        <tr id="report-test-data-header">
+                                            <th>S.NO</th>
+                                            <th>INITIAL WEIGHT (W1 gms)</th>
+                                            <th>FINAL WEIGHT (W2 gms)</th>
+                                            <th>DIFFERENCE (W2-W1 gms)</th>
+                                            <th>FRIABILITY %</th>
+                                            <th>TREND</th>
+                                            <th>RESULT</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="report-test-data-body"></tbody>
+                                </table>
+                                <div id="report-statistics-section">
+                                    <h3>STATISTICS</h3>
+                                    <table class="report-ident-table report-statistics-table" id="report-statistics-table">
+                                        <tbody id="report-statistics-body"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <h3>REMARKS</h3>
+                            <div class="report-remarks-box" id="report-remarks-box"></div>
+                            <table class="report-approval-table">
+                                <tr>
+                                    <th>Operated By</th>
+                                    <td id="report-operated-by"></td>
+                                    <th>Employee ID</th>
+                                    <td id="report-employee-id"></td>
+                                </tr>
+                                <tr>
+                                    <th>Approved By</th>
+                                    <td id="report-approved-by"></td>
+                                    <th id="report-pass-fail-th">Pass / Fail</th>
+                                    <td id="report-drum1-pass-fail"></td>
+                                </tr>
+                                <tr id="report-validation-temp-pf-row" style="display:none;">
+                                    <th>Temp Pass / Fail</th>
+                                    <td id="report-temp-pass-fail"></td>
+                                    <th></th>
+                                    <td></td>
+                                </tr>
+                                <tr id="report-approval-remarks-row">
+                                    <th>Approval remarks</th>
+                                    <td id="report-approval-remarks" colspan="3"></td>
+                                </tr>
+                                <tr id="report-drum2-pass-fail-row" style="display:none;">
+                                    <th id="report-drum1-pass-fail-label" style="display:none;">Pass / Fail</th>
+                                    <td id="report-drum2-pass-fail" style="display:none;"></td>
+                                    <td id="report-approval-pass-fail" style="display:none;"></td>
+                                    <td></td>
+                                </tr>
+                            </table>
+                            </div>
+                            <div id="report-approve-panel" class="report-approve-panel" style="display: none;">
+                                <h3 id="report-approve-panel-title">Test report approval</h3>
+                                <p class="section-subtitle">Reviewer or Admin: select Pass or Fail and add approval remarks.</p>
+                                <p id="report-approve-operator-hint" class="report-approve-operator-hint" style="display: none;">You cannot approve your own report. Ask a Reviewer or Admin to sign below.</p>
+                                <div id="report-approve-passfail-single" class="form-group report-approve-passfail-group">
+                                    <span class="report-approve-passfail-label">Outcome</span>
+                                    <div class="report-approve-passfail-cards" role="radiogroup" aria-label="Pass or Fail">
+                                        <label class="report-approve-card-wrap">
+                                            <input type="radio" name="report-approve-pass-fail" value="PASS" checked class="report-approve-pf-input">
+                                            <span class="report-approve-card">Pass</span>
+                                        </label>
+                                        <label class="report-approve-card-wrap">
+                                            <input type="radio" name="report-approve-pass-fail" value="FAIL" class="report-approve-pf-input">
+                                            <span class="report-approve-card">Fail</span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div id="report-approve-passfail-validation" class="report-approve-passfail-validation" style="display:none;">
+                                    <div class="form-group report-approve-passfail-group">
+                                        <span class="report-approve-passfail-label">Stroke validation</span>
+                                        <div class="report-approve-passfail-cards" role="radiogroup" aria-label="Stroke Pass or Fail">
+                                            <label class="report-approve-card-wrap">
+                                                <input type="radio" name="report-approve-stroke-pass-fail" value="PASS" class="report-approve-pf-input">
+                                                <span class="report-approve-card">Pass</span>
+                                            </label>
+                                            <label class="report-approve-card-wrap">
+                                                <input type="radio" name="report-approve-stroke-pass-fail" value="FAIL" class="report-approve-pf-input">
+                                                <span class="report-approve-card">Fail</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                    <div class="form-group report-approve-passfail-group">
+                                        <span class="report-approve-passfail-label">Temperature validation</span>
+                                        <div class="report-approve-passfail-cards" role="radiogroup" aria-label="Temperature Pass or Fail">
+                                            <label class="report-approve-card-wrap">
+                                                <input type="radio" name="report-approve-temp-pass-fail" value="PASS" class="report-approve-pf-input">
+                                                <span class="report-approve-card">Pass</span>
+                                            </label>
+                                            <label class="report-approve-card-wrap">
+                                                <input type="radio" name="report-approve-temp-pass-fail" value="FAIL" class="report-approve-pf-input">
+                                                <span class="report-approve-card">Fail</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="form-group full-width">
+                                    <label for="report-approve-remarks-input">Approval remarks</label>
+                                    <textarea id="report-approve-remarks-input" class="input-field" rows="3" placeholder="Approval remarks"></textarea>
+                                </div>
+                                <h4 class="report-approve-signature-heading">Electronic signature (Reviewer / Admin)</h4>
+                                <div id="report-approve-credentials-block" class="report-approve-credentials-block">
+                                    <div class="report-approve-signature-fields form-grid">
+                                        <div class="form-group full-width">
+                                            <label for="report-approve-verifier-username">Verifier User ID</label>
+                                            <input type="text" id="report-approve-verifier-username" class="input-field report-approve-verifier-field" placeholder="Reviewer or Admin User ID" autocomplete="off">
+                                        </div>
+                                        <div class="form-group full-width">
+                                            <label for="report-approve-verifier-password">Verifier password</label>
+                                            <input type="password" id="report-approve-verifier-password" class="input-field report-approve-verifier-field" placeholder="Password" autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <button type="button" id="btn-report-approve-submit" class="btn btn-primary report-approve-submit-credentials" onclick="submitReportApprove()">Submit approval</button>
+                                </div>
+                                <div id="report-approve-biometric-wrap" class="report-approve-biometric-wrap">
+                                    <button type="button" id="btn-report-approve-biometric" class="report-approve-biometric-btn" onclick="submitReportApproveBiometric()">
+                                        <div class="biometric-icon report-approve-biometric-icon" aria-hidden="true">
+                                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                                <path d="M18.9 7a8 8 0 0 0-5.3-3.8A8 8 0 0 0 4 12"></path>
+                                                <path d="M12 20a8 8 0 0 0 8-8 4.5 4.5 0 0 0-1-2.8"></path>
+                                                <path d="M9.1 4.6A8 8 0 0 0 4.5 9.4"></path>
+                                                <path d="M12 12a4 4 0 0 0-4 4"></path>
+                                            </svg>
+                                        </div>
+                                        <span>Use fingerprint</span>
+                                    </button>
+                                </div>
+                                <p id="report-approve-verify-error" class="report-approve-verify-error" style="display: none;"></p>
+                                <button type="button" id="btn-report-approve-biometric-retry" class="btn btn-secondary report-approve-biometric-retry" style="display: none;" onclick="submitReportApproveBiometric()">Try again</button>
+                            </div>
+                        </div>
+                        <div class="report-preview-actions" id="report-preview-actions">
+                            <div class="report-preview-print-export-group" id="report-preview-print-export-group">
+                                <button class="btn-print" onclick="handlePrintReport()">Print A4</button>
+                                <button class="btn-print btn-print-thermal" onclick="handlePrintThermal()">Print
+                                    Thermal</button>
+                                <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
+                            </div>
+                            <button class="btn-close" onclick="goToPage('reports')">Close</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- View Recipe Page -->
+                <div class="page" id="page-view-recipes">
+                    <div class="reports-container reports-page-layout">
+                        <h2 class="view-recipes-title">View Recipe</h2>
+                        <table class="reports-table view-recipes-table">
+                            <thead>
+                                <tr>
+                                    <th>Product</th>
+                                    <th class="view-col">View</th>
+                                </tr>
+                            </thead>
+                            <tbody id="view-recipes-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Recipe Print Preview Page -->
+                <div class="page" id="page-recipe-print-preview">
+                    <div class="reports-container">
+                        <div class="report-preview-container recipe-print-container" id="recipe-print-content">
+                            <h1>RAISE LAB EQUIPMENT</h1>
+                            <h2>Disintegration Tester - Recipe</h2>
+                            <h2 id="recipe-print-company-name">COMPANY NAME</h2>
+                            <table class="report-ident-table">
+                                <tr>
+                                    <th>Model No</th>
+                                    <td id="recipe-print-model-no"></td>
+                                    <th>Serial No</th>
+                                    <td id="recipe-print-serial-no"></td>
+                                </tr>
+                                <tr>
+                                    <th>Location</th>
+                                    <td id="recipe-print-location"></td>
+                                    <th>Instrument No</th>
+                                    <td id="recipe-print-instrument-no"></td>
+                                </tr>
+                                <tr>
+                                    <th>Last Validation Date</th>
+                                    <td id="recipe-print-previous-val"></td>
+                                    <th>Next Validation Due</th>
+                                    <td id="recipe-print-next-validation"></td>
+                                </tr>
+                            </table>
+                            <h3 id="recipe-print-product">Product Name</h3>
+                            <table>
+                                <tr>
+                                    <th>Mode</th>
+                                    <td id="recipe-print-usp"></td>
+                                </tr>
+                                <tr>
+                                    <th>Temperature</th>
+                                    <td id="recipe-print-speed"></td>
+                                </tr>
+                            </table>
+                            <h3 style="margin-top: 1rem;">Recipe Summary</h3>
+                            <table class="recipe-print-tolerance-table">
+                                <thead>
+                                    <tr>
+                                        <th>Parameter</th>
+                                        <th>Value</th>
+                                        <th>Unit</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="recipe-print-tolerance-body"></tbody>
+                            </table>
+                        </div>
+                        <div class="report-preview-actions">
+                            <button class="btn-print" onclick="handlePrintRecipeA4()">Print A4</button>
+                            <button class="btn-print btn-print-thermal" onclick="handlePrintRecipeThermal()">Print
+                                Thermal</button>
+                            <button class="btn-close" onclick="goToPage('view-recipes')">Close</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Validation landing -->
+                <div class="page" id="page-validate">
+                    <div class="validation-main-container">
+                        <div class="text-center" style="margin-bottom:18px;">
+                            <h2 class="section-title" style="margin-bottom:6px;">Select Operation</h2>
+                            <p class="section-subtitle">Choose validation or calibration procedure</p>
+                        </div>
+                        <div class="validation-settings-grid">
+                            <button class="settings-card settings-validate" onclick="selectOperation('validate')">
+                                <div class="settings-icon">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                                    </svg>
+                                </div>
+                                <h3>VALIDATE</h3>
+                                <p>Standard apparatus validation</p>
+                            </button>
+                            <button class="settings-card settings-calibrate" onclick="selectOperation('calibrate')">
+                                <div class="settings-icon">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <circle cx="12" cy="12" r="3"></circle>
+                                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                    </svg>
+                                </div>
+                                <h3>CALIBRATE</h3>
+                                <p>Calibration procedure</p>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+
+                <!-- Validate: select beaker -->
+                <div class="page" id="page-validate-beaker">
+                    <div class="validation-main-container">
+                        <div class="text-center" style="margin-bottom:18px;">
+                            <h2 class="section-title" style="margin-bottom:6px;">Select Beaker to Validate</h2>
+                            <p class="section-subtitle">Choose basket 1 or 2 for validation</p>
+                        </div>
+                        <div class="validation-settings-grid dt-validate-beaker-grid">
+                            <button type="button" class="settings-card settings-validate" onclick="selectBeakerForValidation(1)">
+                                <div class="settings-icon">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                </div>
+                                <h3>Beaker 1</h3>
+                                <p>Basket 1</p>
+                            </button>
+                            <button type="button" class="settings-card settings-calibrate" onclick="selectBeakerForValidation(2)">
+                                <div class="settings-icon">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                </div>
+                                <h3>Beaker 2</h3>
+                                <p>Basket 2</p>
+                            </button>
+                        </div>
+                        <input type="hidden" id="dt-val-basket" value="1">
+                    </div>
+                </div>
+
+                <!-- Calibrate: shared bath (no beaker choice) -->
+                <div class="page" id="page-calibrate-beaker">
+                    <div class="validation-main-container">
+                        <div class="text-center" style="margin-bottom:18px;">
+                            <h2 class="section-title" style="margin-bottom:6px;">Shared Bath Calibration</h2>
+                            <p class="section-subtitle">Calibrates the bath IR probe and both external probes together</p>
+                        </div>
+                        <div class="validation-settings-grid dt-validate-beaker-grid" style="grid-template-columns:1fr;max-width:360px;margin:0 auto;">
+                            <button type="button" class="settings-card settings-calibrate" onclick="selectBeakerForCalibration(1)">
+                                <div class="settings-icon">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path>
+                                    </svg>
+                                </div>
+                                <h3>Calibrate Bath</h3>
+                                <p>IR + EXT1 + EXT2</p>
+                            </button>
+                        </div>
+                        <div style="text-align:center;margin-top:20px;">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('validate')">Back</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Validation type select (legacy; combined flow starts stroke from beaker select) -->
+                <div class="page" id="page-validate-type-select">
+                    <div class="validation-type-page">
+                        <p class="section-subtitle text-center" style="margin-bottom:16px;">
+                            Beaker <span id="val-beaker-num" class="text-accent">1</span> — Stroke then Temperature
+                        </p>
+                        <div class="validation-type-grid create-recipe-grid--pair dt-val-type-cards">
+                            <div class="validation-type-settings-card dt-val-card-stroke selected">
+                                <h3>1. Stroke Validation</h3>
+                                <p class="step1-card-sublabel">29–32 strokes/min · 60s</p>
+                            </div>
+                            <div class="validation-type-settings-card dt-val-card-temp selected">
+                                <h3>2. Temperature Validation</h3>
+                                <p class="step1-card-sublabel">Hold ±2.0°C · 2 min</p>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-primary validation-start-btn" onclick="startValidationProcess()" style="margin-top:18px;width:100%;max-width:420px;display:block;margin-left:auto;margin-right:auto;">
+                            Start Validation
+                        </button>
+                        <p id="dt-val-status" class="section-subtitle" style="display:none;">Idle</p>
+                        <input type="hidden" id="dt-val-temp" value="37">
+                    </div>
+                </div>
+
+                <!-- Stroke Validation test page -->
+                <div class="page" id="page-stroke-validation">
+                    <div class="validation-type-page dt-stroke-validation-page">
+                        <div class="dt-val-test-header">
+                            <button type="button" class="btn btn-secondary dt-val-stop-btn" id="stroke-stop-btn" onclick="stopValidation()" style="display:none;">Stop</button>
+                            <h2 class="section-title">Stroke Validation — Beaker <span id="stroke-beaker">1</span></h2>
+                        </div>
+                        <div class="dt-stroke-center">
+                            <p class="section-subtitle">Required: 29–32 strokes/min</p>
+                            <p class="dt-stroke-timer" id="stroke-timer">01:00</p>
+                            <p class="section-subtitle" style="margin-top:4px;">time remaining</p>
+                            <p class="dt-stroke-counter" id="stroke-counter">0</p>
+                            <p class="section-subtitle">stroke count</p>
+                            <button type="button" id="stroke-complete-btn" class="btn btn-primary" onclick="dtStrokePrimaryAction()">
+                                Start
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Temperature Validation test page -->
+                <div class="page" id="page-temp-validation">
+                    <div class="validation-type-page dt-temp-validation-page">
+                        <div class="dt-val-test-header">
+                            <h2 class="section-title">Temperature Validation — Beaker <span id="temp-beaker">1</span></h2>
+                            <button type="button" class="btn btn-danger dt-val-abort-btn" id="temp-validation-exit-btn" onclick="exitTempValidation()">Abort</button>
+                        </div>
+                        <div class="dt-temp-validation-content">
+                            <div class="dt-temp-set-row" id="temp-validation-set-temp-container">
+                                <label for="temp-validation-set-temp-input">Set Temp (°C)</label>
+                                <input type="text" id="temp-validation-set-temp-input" class="input-field validation-temp-input decimal-input" value="37.0"
+                                    inputmode="decimal" data-decimal-input="true" autocomplete="off"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                <button type="button" class="btn btn-secondary" id="temp-validation-apply-btn" onclick="applyValidationSetTemp()">Apply</button>
+                                <button type="button" id="validation-stop-btn" class="btn btn-primary dt-temp-start-btn" onclick="toggleTempValidation()" disabled aria-disabled="true" title="Start enabled after TR is received">
+                                    <span id="validation-stop-btn-text">Start</span>
+                                </button>
+                            </div>
+                            <div class="dt-temp-stage">
+                                <div class="dt-temp-panel dt-temp-panel--measured">
+                                    <p class="dt-temp-panel-label">Measured</p>
+                                    <p class="dt-temp-hero-measured" id="measured-temp-display">0.0</p>
+                                    <p class="dt-temp-hero-unit">°C</p>
+                                    <p class="dt-temp-hero-meta">
+                                        Set <span id="set-temp-display">37.0</span>°C
+                                        · Dev <span id="deviation-display">±0.0°C</span>
+                                        · Limit ±2.0°C
+                                    </p>
+                                </div>
+                                <div class="dt-temp-panel dt-temp-panel--hold">
+                                    <div class="dt-temp-hold-ring" id="temp-validation-hold-ring" aria-live="polite">
+                                        <div class="dt-temp-hold-ring-inner">
+                                            <p class="dt-temp-hold-label">Hold</p>
+                                            <p class="dt-temp-hold-time" id="temp-validation-elapsed">02:00</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="dt-temp-footer">
+                                <p class="dt-temp-status-line" id="validation-message">Apply setpoint</p>
+                                <p class="dt-val-status-text" id="validation-status" style="display:none;">-</p>
+                                <div id="temp-validation-result-actions" class="dt-temp-result-actions" style="display:none;">
+                                    <div class="dt-temp-pf-row">
+                                        <button type="button" class="btn btn-primary" onclick="operatorTempValidationPassFail('PASS')">Pass</button>
+                                        <button type="button" class="btn btn-danger" onclick="operatorTempValidationPassFail('FAIL')">Fail</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Validation Test Run Page (legacy shell kept; DT uses type-select panel) -->
+                <div class="page" id="page-validation-run">
+                    <div class="validation-run-page">
+                        <p class="section-subtitle">Use Validation menu for stroke/temperature validation.</p>
+                        <button type="button" class="btn btn-secondary" onclick="goToPage('validate-type-select')">Back</button>
+                        <div class="val-run-params" aria-label="Validation parameters" style="display:none;">
+                            <div class="val-run-param">
+                                <span class="val-run-param-label">Procedure</span>
+                                <span class="val-run-param-value" id="val-run-usp">--</span>
+                            </div>
+                            <span class="val-run-param-dot" aria-hidden="true"></span>
+                            <div class="val-run-param">
+                                <span class="val-run-param-label">Set RPM</span>
+                                <span class="val-run-param-value" id="val-run-rpm">25</span>
+                            </div>
+                            <span class="val-run-param-dot" aria-hidden="true"></span>
+                            <div class="val-run-param">
+                                <span class="val-run-param-label">Duration</span>
+                                <span class="val-run-param-value" id="val-run-set-time">04:00</span>
+                            </div>
+                        </div>
+
+                        <div class="val-run-panel">
+                            <div class="val-run-panel-inner val-run-panel-inner--friability">
+                                <div class="val-run-visual-col">
+                                    <div class="val-run-drum-compact">
+                                        <div class="tr-drum-wrapper validation-drum-wrapper">
+                                            <div class="tr-drum-shell" id="val-drum-shell">
+                                                <div class="tr-drum-inner" id="val-drum-inner">
+                                                    <svg class="tr-drum-tech-svg" viewBox="0 0 220 220" aria-hidden="true">
+                                                        <defs>
+                                                            <radialGradient id="drum-face-grad-val" cx="45%" cy="35%" r="70%">
+                                                                <stop offset="0%" stop-color="#d5dbe3"/>
+                                                                <stop offset="65%" stop-color="#b4bdc9"/>
+                                                                <stop offset="100%" stop-color="#97a2b1"/>
+                                                            </radialGradient>
+                                                            <pattern id="knurl-val" width="6" height="6" patternUnits="userSpaceOnUse">
+                                                                <path d="M0,6 L6,0 M-3,3 L3,-3 M3,9 L9,3" stroke="#5b626b" stroke-width="0.9" fill="none"/>
+                                                            </pattern>
+                                                            <radialGradient id="center-cap-grad-val" cx="50%" cy="45%" r="70%">
+                                                                <stop offset="0%" stop-color="#d8dde3"/>
+                                                                <stop offset="100%" stop-color="#a6afbb"/>
+                                                            </radialGradient>
+                                                            <linearGradient id="drum-baffle-grad-val" x1="0%" y1="0%" x2="100%" y2="100%">
+                                                                <stop offset="0%" stop-color="#4a5159"/>
+                                                                <stop offset="45%" stop-color="#8f98a3"/>
+                                                                <stop offset="100%" stop-color="#3d444c"/>
+                                                            </linearGradient>
+                                                        </defs>
+                                                        <circle cx="110" cy="110" r="94" fill="url(#drum-face-grad-val)"/>
+                                                        <circle class="drum-line" cx="110" cy="110" r="102"/>
+                                                        <circle class="drum-line" cx="110" cy="110" r="94"/>
+                                                        <circle class="drum-bolt" cx="110" cy="12" r="4"/>
+                                                        <circle class="drum-bolt" cx="195" cy="61" r="4"/>
+                                                        <circle class="drum-bolt" cx="195" cy="159" r="4"/>
+                                                        <circle class="drum-bolt" cx="110" cy="208" r="4"/>
+                                                        <circle class="drum-bolt" cx="25" cy="159" r="4"/>
+                                                        <circle class="drum-bolt" cx="25" cy="61" r="4"/>
+                                                        <g class="drum-hub-outer" aria-hidden="true">
+                                                            <circle cx="110" cy="110" r="30" fill="#c9d0d9" stroke="#2f343b" stroke-width="1.6"/>
+                                                            <circle cx="110" cy="110" r="30" fill="none" stroke="url(#knurl-val)" stroke-width="2.2"/>
+                                                        </g>
+                                                        <g class="drum-baffle" aria-hidden="true" transform="translate(220,0) scale(-1,1)">
+                                                            <path fill="url(#drum-baffle-grad-val)" stroke="#1e2329" stroke-width="1" stroke-linejoin="round" d="M 16.92 96.92 A 94 94 0 0 0 35.93 52.13 Q 68 76 87.02 90.72 A 30 30 0 0 1 82.81 97.32 A 52.73 52.73 0 0 0 16.92 96.92 Z"/>
+                                                        </g>
+                                                        <g aria-hidden="true">
+                                                            <circle cx="110" cy="110" r="24" fill="#d0d5dd" stroke="#2f343b" stroke-width="1.5"/>
+                                                            <circle cx="110" cy="110" r="24" fill="none" stroke="url(#knurl-val)" stroke-width="2"/>
+                                                            <circle cx="110" cy="110" r="18" fill="#d7dce2" stroke="#2f343b" stroke-width="1.4"/>
+                                                            <circle cx="110" cy="110" r="13.5" fill="url(#center-cap-grad-val)" stroke="#2f343b" stroke-width="1.2"/>
+                                                        </g>
+                                                    </svg>
+                                                </div>
+                                            </div>
+                                            <div class="tr-drum-label">Validation Drum</div>
+                                        </div>
+                                    </div>
+                                    <div class="val-run-elapsed-block" aria-label="Elapsed time">
+                                        <span class="val-run-elapsed-value" id="val-drum-timer">00:00</span>
+                                        <span class="val-run-elapsed-caption">elapsed</span>
+                                    </div>
+                                </div>
+                                <div class="val-run-stats">
+                                    <div class="val-run-stat">
+                                        <span class="val-run-stat-label">Rotations</span>
+                                        <span class="val-run-stat-value" id="val-run-rotation-count">0</span>
+                                        <span class="val-run-stat-hint">Target <span id="val-run-expected">--</span> (±1)</span>
+                                    </div>
+                                    <div class="val-run-stat">
+                                        <span class="val-run-stat-label">RPM (live)</span>
+                                        <span class="val-run-stat-value val-run-rpm-value" id="val-run-current-rpm">--</span>
+                                        <span class="val-run-stat-hint" id="val-run-rpm-sub">25 ±1</span>
+                                    </div>
+                                    <div class="val-run-stat">
+                                        <span class="val-run-stat-label">Status</span>
+                                        <span class="val-run-stat-value val-run-status-text is-ready" id="val-run-status">Ready</span>
+                                        <span class="val-run-stat-hint" id="val-run-status-sub">Press Start to begin</span>
+                                    </div>
+                                    <div class="val-run-result-strip" id="val-result-card" hidden>
+                                        <span class="val-run-stat-label">Result</span>
+                                        <span class="val-run-result-badge" id="val-run-result">--</span>
+                                        <p class="val-run-result-detail" id="val-run-result-detail">--</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="val-run-cta">
+                            <button type="button" id="btn-validation-start-abort" class="btn btn-primary val-run-start-btn" onclick="toggleValidationRunState()">
+                                <span class="ctrl-icon" aria-hidden="true">&#9654;</span>
+                                <span id="btn-validation-label">Start Validation</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                                <!-- Calibration — shared bath (IR + EXT1 + EXT2) -->
+                <div class="page" id="page-calibration-type-select">
+                    <div class="validation-type-page dt-calibration-page">
+                        <div class="dt-calibration-panel">
+                            <h2 class="section-title">Shared Bath Calibration</h2>
+                            <p class="section-subtitle">Enter reference thermometer value — calibrates IR, EXT1 and EXT2</p>
+                            <span id="calibration-beaker-num" style="display:none;">1</span>
+                            <div class="dt-cal-grid">
+                                <div class="form-group dt-cal-field">
+                                    <label for="calibration-internal-temp-input">Bath IR</label>
+                                    <input type="text" id="calibration-internal-temp-input" class="input-field" readonly placeholder="Reading...">
+                                </div>
+                                <div class="form-group dt-cal-field">
+                                    <label for="calibration-external-temp-input">External 1 (EXT1)</label>
+                                    <input type="text" id="calibration-external-temp-input" class="input-field" readonly placeholder="Reading...">
+                                </div>
+                                <div class="form-group dt-cal-field">
+                                    <label for="calibration-ext2-temp-input">External 2 (EXT2)</label>
+                                    <input type="text" id="calibration-ext2-temp-input" class="input-field" readonly placeholder="Reading...">
+                                </div>
+                                <div class="form-group dt-cal-field dt-cal-field-measured">
+                                    <label for="calibration-measured-temp-input">Measured (Reference)</label>
+                                    <input type="text" id="calibration-measured-temp-input" class="input-field decimal-input" inputmode="decimal"
+                                        data-decimal-input="true" autocomplete="off" placeholder="Enter measured temp"
+                                        onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                </div>
+                            </div>
+                            <select id="dt-cal-sensor" style="display:none;" aria-hidden="true">
+                                <option value="IR" selected>IR</option>
+                            </select>
+                            <input type="hidden" id="dt-cal-temp" value="37">
+                            <button type="button" class="btn btn-primary dt-cal-submit-btn" onclick="dtCalibrateFromPage()">Calibrate Bath</button>
+                            <div class="dt-cal-info">
+                                Place the reference thermometer and both external probes in the bath, wait for readings to stabilize, then enter the reference value. Sends <strong>CAL,IR</strong>, <strong>CAL,EXT1</strong> and <strong>CAL,EXT2</strong>. E-signature required. Turn off any active preheating first.
+                            </div>
+                            <div class="dt-cal-live-strip">
+                                <span>IR: <strong id="dt-ir1">--</strong></span>
+                                <span id="dt-ir2" style="display:none;">--</span>
+                                <span>EXT1: <strong id="dt-ext1">--</strong></span>
+                                <span>EXT2: <strong id="dt-ext2">--</strong></span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+<!-- Load Calibration (placeholder) -->
+                <div class="page" id="page-load-calibration">
+                    <div class="validation-test-page calibration-page">
+                        <h2 class="section-title">Load Calibration</h2>
+                        <div class="validation-test-layout">
+                            <div class="validation-instructions-card">
+                                <p>Use Temperature Calibration from the Calibration menu.</p>
+                            </div>
+                            <button type="button" class="btn btn-primary validation-action-btn"
+                                onclick="goToPage('calibration-type-select')">Open Calibration</button>
+                            <div class="validation-card">
+                                <div class="validation-card-label">Status</div>
+                                <span class="validation-card-value" id="load-calibration-status">Ready</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+
+                <!-- Distance Calibration (placeholder) -->
+                <div class="page" id="page-distance-zero-calibration">
+                    <div class="validation-test-page calibration-page">
+                        <h2 class="section-title">Distance Calibration</h2>
+                        <div class="validation-test-layout">
+                            <div class="validation-instructions-card">
+                                <p>1. Press "Distance Zero"</p>
+                                <p>2. Wait for machine to zero and home</p>
+                                <p>3. Place 10 mm gauge block</p>
+                                <p>4. Press "Calibrate"</p>
+                            </div>
+                            <button type="button" class="btn btn-primary validation-action-btn"
+                                onclick="goToPage('calibration-type-select')">Back</button>
+                            <div class="validation-card">
+                                <div class="validation-card-label">Status</div>
+                                <span class="validation-card-value" id="distance-zero-calibration-status">Ready</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Settings Page -->
+                <div class="page" id="page-settings">
+                    <div class="settings-grid-container">
+                        <button class="settings-card settings-datetime" onclick="goToPage('datetime')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <polyline points="12 6 12 12 16 14"></polyline>
+                                </svg>
+                            </div>
+                            <h3>Edit Date and Time</h3>
+                        </button>
+                        <button class="settings-card settings-ip-configure" onclick="goToPage('ip-configure')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                                    <line x1="8" y1="21" x2="16" y2="21"></line>
+                                    <line x1="12" y1="17" x2="12" y2="21"></line>
+                                </svg>
+                            </div>
+                            <h3>IP Configure</h3>
+                        </button>
+                        <button class="settings-card settings-beakers" onclick="goToPage('add-beakers')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M4.5 3h15"/><path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"/><path d="M6 14h12"/>
+                                </svg>
+                            </div>
+                            <h3>Add Beakers</h3>
+                        </button>
+                        <button class="settings-card settings-baskets" onclick="goToPage('add-baskets')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>
+                                </svg>
+                            </div>
+                            <h3>Add Baskets</h3>
+                        </button>
+                        <button class="settings-card settings-heater" onclick="goToPage('heater-control')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>
+                                </svg>
+                            </div>
+                            <h3>Heater ON/OFF</h3>
+                        </button>
+                        <button class="settings-card settings-recipes" onclick="manageRecipes()">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+                                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+                                </svg>
+                            </div>
+                            <h3>Manage Recipe</h3>
+                        </button>
+                        <button class="settings-card settings-user-groups" onclick="manageUserGroups(); if (typeof displayUserGroupsList === 'function') displayUserGroupsList();">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                                    <circle cx="9" cy="7" r="4"></circle>
+                                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                                </svg>
+                            </div>
+                            <h3>Manage User Groups</h3>
+                        </button>
+                        <button class="settings-card settings-disable" onclick="goToPage('disable-recipes')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <rect x="4" y="4" width="16" height="16" rx="3" ry="3"></rect>
+                                    <line x1="8" y1="12" x2="16" y2="12"></line>
+                                </svg>
+                            </div>
+                            <h3>Disabled Recipes</h3>
+                        </button>
+                        <button class="settings-card settings-factory" style="display: none;" onclick="goToPage('factory-settings')">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path
+                                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+                                    </path>
+                                </svg>
+                            </div>
+                            <h3>Factory Settings</h3>
+                        </button>
+                        <button class="settings-card settings-reset" style="display: none;" onclick="showFactoryResetConfirm()">
+                            <div class="settings-icon">
+                                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <polyline points="1 4 1 10 7 10"></polyline>
+                                    <polyline points="23 20 23 14 17 14"></polyline>
+                                    <path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15">
+                                    </path>
+                                </svg>
+                            </div>
+                            <h3>Factory Reset</h3>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- User Profile Page -->
+                <div class="page" id="page-user-profile">
+                    <div class="profile-dashboard-container">
+                        <div class="profile-dashboard-left">
+                            <div class="current-user-header">
+                                <div class="user-avatar-large">
+                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                                        <circle cx="12" cy="7" r="4"></circle>
+                                    </svg>
+                                </div>
+                                <div class="user-info-text">
+                                    <h2 id="profile-name-display">Factory</h2>
+                                    <span id="profile-role-display" class="role-badge">Factory</span>
+                                </div>
+                            </div>
+                            <div class="profile-edit-form">
+                                <div class="form-group full-width">
+                                    <label>Full Name</label>
+                                    <input type="text" id="profile-fullname" class="input-field input-readonly profile-identity-field"
+                                        placeholder="Full name" readonly disabled tabindex="-1" aria-readonly="true">
+                                </div>
+                                <div class="form-group full-width">
+                                    <label>User ID</label>
+                                    <input type="text" id="profile-userid" class="input-field input-readonly profile-identity-field"
+                                        placeholder="User ID" readonly disabled tabindex="-1" autocomplete="off" aria-readonly="true">
+                                </div>
+                                <div class="form-group full-width">
+                                    <label>Password</label>
+                                    <button type="button" class="btn btn-blue btn-block" id="profile-edit-password-btn" onclick="openProfilePasswordResetPage()">Edit Password</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="profile-actions">
+                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
+                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Manage Profiles Page -->
+                <div class="page" id="page-manage-members">
+                    <div class="manage-members-container">
+                        <div class="member-status-switch">
+                            <button class="btn member-status-btn member-status-btn-locked" onclick="goToPage('locked-members')">
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <rect x="4" y="11" width="16" height="9" rx="2"></rect>
+                                        <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+                                    </svg>
+                                    <span>Locked Accounts</span>
+                                </span>
+                            </button>
+                            <button class="btn member-status-btn member-status-btn-disabled" onclick="goToPage('disabled-members')">
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="9"></circle>
+                                        <path d="M8.5 8.5l7 7"></path>
+                                    </svg>
+                                    <span>Disabled Accounts</span>
+                                </span>
+                            </button>
+                        </div>
+                        <div class="manage-members-list-scroll">
+                            <div id="members-empty-state" class="empty-state-message">No members added yet.</div>
+                            <table class="member-table">
+                                <thead>
+                                    <tr>
+                                        <th>Full Name</th>
+                                        <th>Username</th>
+                                        <th>Role</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="members-list-body">
+                                    <!-- Populated by renderMemberList() -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <!-- Change Role Modal Overlay -->
+                    <div id="role-modal-overlay" class="modal-overlay" style="display: none;">
+                        <div class="role-modal">
+                            <h3 id="role-modal-title">Change Role</h3>
+                            <p id="role-modal-current">Current Role: User</p>
+                            <div class="role-modal-buttons">
+                                <button class="btn-role-select btn-role-admin" onclick="confirmRoleChange('Admin')">Admin</button>
+                                <button class="btn-role-select btn-role-supervisor" onclick="confirmRoleChange('Supervisor')">Reviewer</button>
+                                <button class="btn-role-select btn-role-qa" onclick="confirmRoleChange('QA')">QA</button>
+                                <button class="btn-role-select btn-role-user" onclick="confirmRoleChange('User')">User</button>
+                                <button class="btn-role-select btn-role-cancel" onclick="closeRoleModal()">Cancel</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Locked Members Page -->
+                <div class="page" id="page-locked-members">
+                    <div class="manage-members-container">
+                        <div class="member-status-switch">
+                            <button class="btn member-status-btn member-status-btn-active" onclick="goToPage('manage-members')">Active Accounts</button>
+                            <button class="btn member-status-btn member-status-btn-locked member-status-btn-current" disabled>
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <rect x="4" y="11" width="16" height="9" rx="2"></rect>
+                                        <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+                                    </svg>
+                                    <span>Locked Accounts</span>
+                                </span>
+                            </button>
+                            <button class="btn member-status-btn member-status-btn-disabled" onclick="goToPage('disabled-members')">
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="9"></circle>
+                                        <path d="M8.5 8.5l7 7"></path>
+                                    </svg>
+                                    <span>Disabled Accounts</span>
+                                </span>
+                            </button>
+                        </div>
+                        <div class="manage-members-list-scroll">
+                            <div id="locked-members-empty-state" class="empty-state-message">No locked accounts.</div>
+                            <table class="member-table">
+                                <thead>
+                                    <tr>
+                                        <th>Full Name</th>
+                                        <th>Username</th>
+                                        <th>Role</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="locked-members-table-body">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Disabled Members Page -->
+                <div class="page" id="page-disabled-members">
+                    <div class="manage-members-container">
+                        <div class="member-status-switch">
+                            <button class="btn member-status-btn member-status-btn-active" onclick="goToPage('manage-members')">Active Accounts</button>
+                            <button class="btn member-status-btn member-status-btn-locked" onclick="goToPage('locked-members')">
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <rect x="4" y="11" width="16" height="9" rx="2"></rect>
+                                        <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+                                    </svg>
+                                    <span>Locked Accounts</span>
+                                </span>
+                            </button>
+                            <button class="btn member-status-btn member-status-btn-disabled member-status-btn-current" disabled>
+                                <span class="member-status-label-with-icon">
+                                    <svg class="member-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                        <circle cx="12" cy="12" r="9"></circle>
+                                        <path d="M8.5 8.5l7 7"></path>
+                                    </svg>
+                                    <span>Disabled Accounts</span>
+                                </span>
+                            </button>
+                        </div>
+                        <div class="manage-members-list-scroll">
+                            <div id="disabled-members-empty-state" class="empty-state-message">No disabled accounts.</div>
+                            <table class="member-table">
+                                <thead>
+                                    <tr>
+                                        <th>Full Name</th>
+                                        <th>Username</th>
+                                        <th>Role</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="disabled-members-table-body">
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recipe / report / calibration approval verification -->
+                <div class="page" id="page-approval-verify">
+                    <div class="add-member-container approval-verify-page">
+                        <h2 id="approval-verify-title" class="section-title">Approval required</h2>
+                        <p id="approval-verify-subtitle" class="section-subtitle">Enter credentials for a user with approval permission.</p>
+                        <div class="add-member-form form-grid">
+                            <div class="form-group">
+                                <label for="approval-verify-username">Username</label>
+                                <input type="text" id="approval-verify-username" class="input-field" placeholder="Approver username" autocomplete="off"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label for="approval-verify-password">Password</label>
+                                <input type="password" id="approval-verify-password" class="input-field" placeholder="Password" autocomplete="off"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <p id="approval-verify-error" class="approval-verify-error full-width" style="display: none;"></p>
+                        </div>
+                        <div class="add-member-actions members-actions-row approval-verify-actions">
+                            <button type="button" id="approval-verify-submit-btn" class="btn btn-primary" onclick="submitApprovalVerifyModal()">Verify &amp; Continue</button>
+                            <button type="button" id="approval-verify-biometric-btn" class="btn btn-secondary" onclick="submitApprovalVerifyBiometricModal()">Use Fingerprint</button>
+                            <button type="button" class="btn btn-secondary" onclick="cancelApprovalVerifyModal()">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Add Member Page -->
+                <div class="page" id="page-add-member">
+                    <div class="add-member-container">
+                        <h2 class="section-title" id="add-member-page-title">Add New Member</h2>
+                        <div class="add-member-form form-grid">
+                            <div class="form-group">
+                                <label>Full Name</label>
+                                <input type="text" id="add-fullname" class="input-field add-member-input" placeholder="Enter full name"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>User ID / Employee ID</label>
+                                <input type="text" id="add-userid" class="input-field add-member-input"
+                                    placeholder="Enter User ID / Employee ID"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group" id="add-current-password-group" style="display:none;">
+                                <label id="add-current-password-label">Current Password</label>
+                                <input type="password" id="add-current-password" class="input-field add-member-input"
+                                    placeholder="Enter current password"
+                                    autocomplete="current-password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group" id="add-password-group">
+                                <label id="add-password-label">Password</label>
+                                <input type="password" id="add-password" class="input-field add-member-input"
+                                    placeholder="Enter password"
+                                    autocomplete="new-password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group" id="add-confirm-password-group">
+                                <label id="add-confirm-password-label">Confirm Password</label>
+                                <input type="password" id="add-confirm-password" class="input-field add-member-input"
+                                    placeholder="Confirm password"
+                                    autocomplete="new-password"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                        </div>
+
+                        <div class="role-selection-container">
+                            <label>Role</label>
+                            <div class="role-options">
+                                <button type="button" class="role-btn active" data-role="User" onclick="selectRole('User')">User</button>
+                                <button type="button" class="role-btn" data-role="Supervisor" onclick="selectRole('Supervisor')">Reviewer</button>
+                                <button type="button" class="role-btn" data-role="QA" onclick="selectRole('QA')">QA</button>
+                                <button type="button" class="role-btn" data-role="Admin" onclick="selectRole('Admin')">Admin</button>
+                            </div>
+                            <input type="hidden" id="selected-role" value="User">
+                        </div>
+
+                        <div class="form-group full-width" id="add-member-user-group-wrap" style="margin: 12px 0;">
+                            <label for="add-member-user-group">User Group (optional)</label>
+                            <select id="add-member-user-group" class="input-field" onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
+                                <option value="">— Select a group to auto-select permissions —</option>
+                            </select>
+                        </div>
+
+                        <div id="add-member-permissions-panel" class="permissions-panel is-hidden">
+                            <div class="permissions-panel-header">
+                                <label>User functionalities</label>
+                                <span class="permissions-panel-subtitle">Select the permissions for this member.</span>
+                            </div>
+                            <div id="permission-cards-grid" class="permission-cards-grid"></div>
+                        </div>
+
+                        <div class="add-member-actions members-actions-row">
+                            <button type="button" class="btn btn-primary" id="add-member-save-btn" onclick="saveMemberForm()">Save Profile</button>
+                            <button type="button" class="btn btn-secondary" onclick="cancelAddMemberEdit()">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="page" id="page-manage-user-groups">
+                    <div class="manage-recipes-container">
+                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">
+                            <h2 class="section-title" style="margin:0;">Manage User Groups</h2>
+                            <button class="btn btn-primary" onclick="startUserGroupCreation()">Create User Group</button>
+                        </div>
+                        <div id="user-groups-empty-state" class="empty-state" style="display:none;">No user groups yet. Create one to use as a permission blueprint.</div>
+                        <table id="user-groups-table" class="members-table" style="width:100%;">
+                            <thead>
+                                <tr>
+                                    <th>Group Name</th>
+                                    <th>Permissions</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="user-groups-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="page" id="page-edit-user-group">
+                    <div class="add-member-container">
+                        <h2 class="section-title" id="user-group-page-title">Create User Group</h2>
+                        <div class="add-member-form form-grid">
+                            <div class="form-group full-width">
+                                <label for="user-group-name">Group Name</label>
+                                <input type="text" id="user-group-name" class="input-field"
+                                    placeholder="e.g. Reviewer Pack"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                        </div>
+                        <div class="permissions-panel" style="margin-top:16px;">
+                            <div class="permissions-panel-header">
+                                <label>Group functionalities</label>
+                                <span class="permissions-panel-subtitle">Select the permissions this group grants.</span>
+                            </div>
+                            <div id="user-group-permission-cards-grid" class="permission-cards-grid"></div>
+                        </div>
+                        <div class="add-member-actions members-actions-row">
+                            <button type="button" class="btn btn-primary" onclick="saveUserGroupForm()">Save Group</button>
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList();">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="page" id="page-member-biometric">
+                    <div class="add-member-container">
+                        <h2 class="section-title">Register Fingerprint</h2>
+                        <div class="member-biometric-summary">
+                            <div class="member-biometric-summary-row">
+                                <span class="member-biometric-label">Full Name</span>
+                                <strong id="member-biometric-name">--</strong>
+                            </div>
+                            <div class="member-biometric-summary-row">
+                                <span class="member-biometric-label">User ID</span>
+                                <strong id="member-biometric-username">--</strong>
+                            </div>
+                            <div class="member-biometric-summary-row">
+                                <span class="member-biometric-label">Role</span>
+                                <strong id="member-biometric-role">--</strong>
+                            </div>
+                        </div>
+                        <div class="member-biometric-instructions">
+                            Register this user's fingerprint using two scans of the same finger: place finger once, remove it, then place the same finger again.
+                        </div>
+                        <button type="button" id="member-biometric-enroll-btn" class="login-biometric-btn" onclick="enrollMemberBiometric()">
+                            <div class="biometric-icon">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M18.9 7a8 8 0 0 0-5.3-3.8A8 8 0 0 0 4 12"></path>
+                                    <path d="M12 20a8 8 0 0 0 8-8 4.5 4.5 0 0 0-1-2.8"></path>
+                                    <path d="M9.1 4.6A8 8 0 0 0 4.5 9.4"></path>
+                                    <path d="M12 12a4 4 0 0 0-4 4"></path>
+                                    <path d="M16 12a4 4 0 0 1-4 4"></path>
+                                    <path d="M12 16v4"></path>
+                                    <path d="M12 8a4 4 0 0 1 4 4"></path>
+                                    <path d="M8 12a4 4 0 0 1 4-4"></path>
+                                </svg>
+                            </div>
+                            <span>Register Fingerprint</span>
+                        </button>
+                        <div class="add-member-actions members-actions-row">
+                            <button class="btn btn-secondary" onclick="skipMemberBiometricEnrollment()">Skip for Now</button>
+                            <button class="btn btn-secondary" onclick="backToMemberAfterBiometric()">Back to Members</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- IP Configure -->
+                <div class="page" id="page-ip-configure">
+                    <div class="ip-configure-container">
+                        <p class="ip-configure-hint">WLAN and LAN IPv4 addresses (Tailscale addresses are hidden).</p>
+                        <div id="ip-configure-list" class="ip-configure-list" aria-live="polite">
+                            <div class="ip-configure-loading">Loading addresses…</div>
+                        </div>
+                        <button type="button" class="btn-refresh-ip-configure" onclick="refreshIpConfigureAddresses()">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <polyline points="23 4 23 10 17 10"></polyline>
+                                <polyline points="1 20 1 14 7 14"></polyline>
+                                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                            </svg>
+                            Refresh
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Date & Time -->
+                                <!-- Add Beakers -->
+                <div class="page" id="page-add-beakers">
+                    <div class="validation-type-page">
+                        <h2 class="section-title">Add Beakers</h2>
+                        <p class="section-subtitle">Select which beakers are active on the dashboard</p>
+                        <div class="dt-beaker-select-grid" style="max-width:720px;margin:24px auto;">
+                            <button type="button" id="beaker-select-1" class="beaker-select-btn" onclick="dtSettingsSelectBeaker(1)">
+                                <span class="beaker-select-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                </span>
+                                <span>Beaker 1</span>
+                            </button>
+                            <button type="button" id="beaker-select-2" class="beaker-select-btn" onclick="dtSettingsSelectBeaker(2)">
+                                <span class="beaker-select-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                </span>
+                                <span>Beaker 2</span>
+                            </button>
+                            <button type="button" id="beaker-select-both" class="beaker-select-btn" onclick="dtSettingsSelectBeaker('both')">
+                                <span class="beaker-select-icon beaker-select-icon--pair" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M4.5 3h15"></path>
+                                        <path d="M6 3v16a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V3"></path>
+                                        <path d="M6 14h12"></path>
+                                    </svg>
+                                </span>
+                                <span>Both</span>
+                            </button>
+                        </div>
+                        <div style="text-align:center;margin-top:20px;">
+                            <button type="button" class="btn btn-primary" id="proceed-beaker-btn" style="display:none;" onclick="dtProceedBeakerSelection()">Proceed to Dashboard</button>
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('settings')">Back</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Add Baskets (tube count) -->
+                <div class="page" id="page-add-baskets">
+                    <div class="validation-type-page">
+                        <h2 class="section-title">Add Baskets</h2>
+                        <p class="section-subtitle">Choose tube configuration for both baskets</p>
+                        <div class="dt-basket-config-grid">
+                            <button type="button" class="dt-basket-cfg-btn" onclick="dtSetBasketConfig(1)" aria-label="1 tube">
+                                <svg class="dt-basket-cfg-preview" viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <circle cx="48" cy="48" r="40" fill="#4B5563" stroke="#6B7280" stroke-width="4"></circle>
+                                    <circle cx="48" cy="48" r="28" fill="#9CA3AF"></circle>
+                                    <text x="48" y="54" text-anchor="middle" fill="#111827" font-size="18" font-weight="700">1</text>
+                                </svg>
+                                <span class="dt-cfg-label">1 tube</span>
+                                <span class="dt-cfg-hint">Full circle</span>
+                            </button>
+                            <button type="button" class="dt-basket-cfg-btn" onclick="dtSetBasketConfig(3)" aria-label="3 tubes">
+                                <svg class="dt-basket-cfg-preview" viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <circle cx="48" cy="48" r="40" fill="#4B5563" stroke="#6B7280" stroke-width="4"></circle>
+                                    <circle cx="48" cy="28" r="11" fill="#9CA3AF"></circle>
+                                    <text x="48" y="32" text-anchor="middle" fill="#111827" font-size="11" font-weight="700">1</text>
+                                    <circle cx="65" cy="58" r="11" fill="#9CA3AF"></circle>
+                                    <text x="65" y="62" text-anchor="middle" fill="#111827" font-size="11" font-weight="700">2</text>
+                                    <circle cx="31" cy="58" r="11" fill="#9CA3AF"></circle>
+                                    <text x="31" y="62" text-anchor="middle" fill="#111827" font-size="11" font-weight="700">3</text>
+                                </svg>
+                                <span class="dt-cfg-label">3 tubes</span>
+                            </button>
+                            <button type="button" class="dt-basket-cfg-btn" onclick="dtSetBasketConfig(6)" aria-label="6 tubes">
+                                <svg class="dt-basket-cfg-preview" viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                    <circle cx="48" cy="48" r="40" fill="#4B5563" stroke="#6B7280" stroke-width="4"></circle>
+                                    <circle cx="48" cy="20" r="9" fill="#9CA3AF"></circle>
+                                    <text x="48" y="24" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">1</text>
+                                    <circle cx="72.25" cy="34" r="9" fill="#9CA3AF"></circle>
+                                    <text x="72.25" y="38" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">2</text>
+                                    <circle cx="72.25" cy="62" r="9" fill="#9CA3AF"></circle>
+                                    <text x="72.25" y="66" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">3</text>
+                                    <circle cx="48" cy="76" r="9" fill="#9CA3AF"></circle>
+                                    <text x="48" y="80" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">4</text>
+                                    <circle cx="23.75" cy="62" r="9" fill="#9CA3AF"></circle>
+                                    <text x="23.75" y="66" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">5</text>
+                                    <circle cx="23.75" cy="34" r="9" fill="#9CA3AF"></circle>
+                                    <text x="23.75" y="38" text-anchor="middle" fill="#111827" font-size="10" font-weight="700">6</text>
+                                </svg>
+                                <span class="dt-cfg-label">6 tubes</span>
+                            </button>
+                        </div>
+                        <div style="text-align:center;margin-top:20px;">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('settings')">Back</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Heater Control — single shared bath -->
+                <div class="page" id="page-heater-control">
+                    <div class="validation-type-page">
+                        <h2 class="section-title">Heater Control</h2>
+                        <div class="dt-heater-grid" style="grid-template-columns:1fr;max-width:420px;margin:0 auto;">
+                            <div class="dt-heater-card" id="heater-control-basket-1">
+                                <h3>Bath Temperature (shared)</h3>
+                                <div class="dt-heater-temp-row">
+                                    <input type="text" id="set-temp-1" class="input-field decimal-input" value="37.0"
+                                        inputmode="decimal" data-decimal-input="true" data-osk-prompt="Bath temperature"
+                                        autocomplete="off"
+                                        onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    <span>°C</span>
+                                </div>
+                                <button type="button" id="heater-control-btn-1" class="btn btn-primary" onclick="dtToggleHeater(1)">
+                                    <span id="control-text-1">Start</span>
+                                </button>
+                            </div>
+                            <div id="heater-control-basket-2" class="dt-heater-card" style="display:none;" aria-hidden="true">
+                                <input type="hidden" id="set-temp-2" value="37.0">
+                                <button type="button" id="heater-control-btn-2" style="display:none;"></button>
+                                <span id="control-text-2" style="display:none;"></span>
+                            </div>
+                        </div>
+                        <div style="text-align:center;margin-top:20px;">
+                            <button type="button" class="btn btn-secondary" onclick="goToPage('settings')">Back</button>
+                        </div>
+                    </div>
+                </div>
+
+<div class="page" id="page-datetime">
+                    <div class="datetime-setup-container">
+                        <div class="datetime-grid">
+                            <div class="datetime-card">
+                                <div class="datetime-label">Date</div>
+                                <div class="datetime-date-row">
+                                    <input type="text" id="edit-date" class="datetime-display-box"
+                                        placeholder="DD-MM-YYYY">
+                                    <button type="button" class="date-picker-icon-btn datetime-picker-btn"
+                                        onclick="openDatePickerForEditDate()" title="Open calendar"
+                                        aria-label="Open calendar">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none"
+                                            stroke="currentColor" stroke-width="2">
+                                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                                        </svg>
+                                    </button>
+                                </div>
+                                <input type="date" id="edit-date-picker-hidden"
+                                    style="position:absolute;visibility:hidden;width:1px;height:1px;left:0;top:0;clip:rect(0,0,0,0);"
+                                    tabindex="-1">
+                            </div>
+                            <div class="datetime-card">
+                                <div class="datetime-label">Time</div>
+                                <input type="text" id="edit-time" class="datetime-display-box" placeholder="HH:MM (24h)">
+                            </div>
+                        </div>
+                        <button class="btn-apply-datetime" onclick="applyDateTime()">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                            Apply Date & Time
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Factory Settings -->
+                <div class="page" id="page-factory-settings">
+                    <div class="factory-settings-inner">
+                        <h2 class="section-title">Factory Settings</h2>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Company Name <span class="required">*</span></label>
+                                <input type="text" id="factory-company-name" class="input-field"
+                                    placeholder="Enter company name"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Company Location <span class="required">*</span></label>
+                                <input type="text" id="factory-company-location" class="input-field"
+                                    placeholder="City / Site"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Serial Number</label>
+                                <input type="text" id="factory-serial-no" class="input-field"
+                                    placeholder="Unique device serial"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Model Number</label>
+                                <input type="text" id="factory-model-no" class="input-field"
+                                    placeholder="Product model"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Instrument ID</label>
+                                <input type="text" id="factory-instrument-id" class="input-field"
+                                    placeholder="Internal unique ID"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Installation Date</label>
+                                <div class="date-input-wrapper">
+                                    <input type="date" id="factory-installation-date" class="input-field">
+                                    <button type="button" class="date-picker-icon-btn" onclick="openDatePicker('factory-installation-date')" title="Open calendar" aria-label="Open calendar">
+                                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label>Firmware Version</label>
+                                <input type="text" id="factory-firmware" class="input-field" value="RD-TDT v1.0.0" readonly>
+                            </div>
+                            <div class="form-group">
+                                <label>Installed By</label>
+                                <input type="text" id="factory-installed-by" class="input-field"
+                                    placeholder="Technician name"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
+                            <div class="form-group">
+                                <label>Max Recipes</label>
+                                <input type="number" id="factory-max-recipes" class="input-field" min="1" max="999" placeholder="150" value="150">
+                            </div>
+                            <div class="form-group">
+                                <label>Max Users</label>
+                                <input type="number" id="factory-max-users" class="input-field" min="1" max="999" placeholder="10" value="10">
+                            </div>
+                            <div class="form-group">
+                                <label>Max Admins</label>
+                                <input type="number" id="factory-max-admins" class="input-field" min="1" max="99" placeholder="2" value="2">
+                            </div>
+                            <div class="form-group">
+                                <label>Max Reviewers</label>
+                                <input type="number" id="factory-max-supervisors" class="input-field" min="1" max="99" placeholder="3" value="3">
+                            </div>
+                            <div class="form-group">
+                                <label>Max QA</label>
+                                <input type="number" id="factory-max-qa" class="input-field" min="1" max="99" placeholder="3" value="3">
+                            </div>
+                            <div class="form-group">
+                                <label>Password Reset Period (Days)</label>
+                                <input type="number" id="factory-password-reset-days" class="input-field" min="1" max="3650" placeholder="30" value="30">
+                                <p class="section-subtitle" style="margin-top:6px;font-size:13px;">Counted from each user’s profile creation date. After this many days they must set a new password at login.</p>
+                            </div>
+                            <div class="form-group">
+                                <label>Biometric Login</label>
+                                <select id="factory-biometric-enabled" class="input-field">
+                                    <option value="enabled">Enabled</option>
+                                    <option value="disabled">Disabled</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Auto logout after idle (minutes)</label>
+                                <input type="number" id="factory-auto-logout-minutes" class="input-field" min="0" max="10080" placeholder="0"
+                                    value="0"
+                                    title="0 = disabled. While a test or validation run is active, logout is never forced."
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                <p class="section-subtitle" style="margin-top:6px;font-size:13px;">0 disables auto logout. When set, users are logged out after this many minutes with no screen activity. No auto logout during an active test run or validation run.</p>
+                            </div>
+                        </div>
+                        <div class="validation-actions-row">
+                            <button type="button" class="btn btn-secondary"
+                                onclick="goToPage('settings')">Cancel</button>
+                            <button type="button" class="btn btn-primary" onclick="saveFactorySettings()">Save</button>
+                        </div>  
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+    <div id="validation-due-modal-overlay" class="validation-due-modal-overlay" style="display:none;" aria-hidden="true">
+        <div class="validation-due-modal" role="dialog" aria-labelledby="validation-due-modal-title">
+            <h2 id="validation-due-modal-title" class="validation-due-modal-title">Next Validation Due</h2>
+            <p class="validation-due-modal-sub">Select the interval until the next validation for this beaker. Dates are applied when the report is approved.</p>
+            <div class="validation-due-modal-actions">
+                <button type="button" class="btn btn-primary validation-due-btn" onclick="selectValidationDueMonths(3)">3 Months</button>
+                <button type="button" class="btn btn-primary validation-due-btn" onclick="selectValidationDueMonths(6)">6 Months</button>
+                <button type="button" class="btn btn-primary validation-due-btn" onclick="selectValidationDueMonths(12)">12 Months</button>
+            </div>
+            <button type="button" class="btn btn-secondary validation-due-cancel" onclick="cancelValidationDueModal()">Cancel</button>
+        </div>
+    </div>
+    <div id="stroke-complete-modal-overlay" class="validation-due-modal-overlay" style="display:none;" aria-hidden="true">
+        <div class="validation-due-modal stroke-complete-modal" role="dialog" aria-labelledby="stroke-complete-modal-title">
+            <h2 id="stroke-complete-modal-title" class="validation-due-modal-title">Stroke Complete</h2>
+            <p class="validation-due-modal-sub">Beaker <span id="stroke-complete-beaker">1</span></p>
+            <div class="stroke-complete-stats">
+                <p><span class="stroke-complete-label">Duration</span> <span id="stroke-complete-duration">60 s</span></p>
+                <p><span class="stroke-complete-label">Strokes</span> <span id="stroke-complete-strokes">0</span></p>
+                <p><span class="stroke-complete-label">Strokes/min</span> <span id="stroke-complete-spm">0</span></p>
+                <p class="section-subtitle">Required range (reference): 29–32 /min</p>
+            </div>
+            <button type="button" class="btn btn-primary" onclick="continueAfterStrokeComplete()">Continue</button>
+        </div>
+    </div>
+    <div id="validation-calibrate-modal-overlay" class="validation-due-modal-overlay" style="display:none;" aria-hidden="true">
+        <div class="validation-due-modal" role="dialog" aria-labelledby="validation-calibrate-modal-title">
+            <h2 id="validation-calibrate-modal-title" class="validation-due-modal-title">Validation failed</h2>
+            <p class="validation-due-modal-sub">Calibrate this beaker again.</p>
+            <div class="validation-due-modal-actions">
+                <button type="button" class="btn btn-primary" onclick="goToCalibrationAfterValidationFail()">Go to Calibration</button>
+                <button type="button" class="btn btn-secondary" onclick="closeValidationCalibrateModal()">Close</button>
+            </div>
+        </div>
+    </div>
+    <div id="keyboard-root"></div>
+    <script src="/keyboard.js?v=6"></script>
+    <script src="/input-focus.js?v=2"></script>
+    <script src="/rbac.js?v=12"></script>
+    <script src="/script.js?v=131"></script>
+    <script src="/dt_client.js?v=47"></script>
+</body>
+
+</html>

@@ -1,0 +1,20 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+.env
+*.log
+backups/
+*.pdf
+reports_cache/
+pdf_cache/
+current_user.json
+.DS_Store
+*.swp
+
+# Runtime / credential data — never commit
+**/storage/members.json
+**/storage/reports.json
+**/export/
+**/current_user.json

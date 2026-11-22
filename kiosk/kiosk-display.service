@@ -1,0 +1,36 @@
+[Unit]
+Description=CFR kiosk display (X11 + Chromium on tty1)
+After=kiosk-bridge.service local-fs.target
+Wants=kiosk-bridge.service
+ConditionPathExists=/etc/kiosk/active.env
+# Own tty1 exclusively — do not let console getty or a desktop greeter reclaim the screen
+# when Chromium briefly exits.
+Conflicts=getty@tty1.service lightdm.service display-manager.service
+
+[Service]
+Type=simple
+User=rle
+Group=rle
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+WorkingDirectory=/home/rle
+Environment=CHROMIUM_OZONE_PLATFORM=x11
+Environment=DISPLAY=:0
+EnvironmentFile=-/etc/kiosk/active.env
+
+ExecStartPre=/bin/bash /opt/kiosk/scripts/kiosk_harden_permissions.sh
+ExecStart=/bin/bash /opt/kiosk/scripts/run_kiosk_display.sh
+Restart=always
+RestartSec=2
+# Crash loops used to hit the default start limit (5/10s), after which getty took tty1
+# and the operator saw a normal machine login instead of the kiosk UI.
+StartLimitIntervalSec=0
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

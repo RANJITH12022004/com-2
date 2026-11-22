@@ -1,0 +1,42 @@
+================================================================================
+                              RAISE LAB EQUIPMENT                               
+
+                          FRIABILITY VALIDATION REPORT                          
+================================================================================
+Company: RAM                              Model No: THYY                        
+Serial No: THY                            Location: dd                          
+Instrument ID: qq                         Last Val: N/A                         
+Next Val Due: N/A                         
+
+
+VALIDATION INFORMATION
+--------------------------------------------------------------------------------
+Overall Status: Pass                      Start Time: 18/05/2026 17:24:26       
+Completed: 18/05/2026 17:24:26            
+
+VALIDATION RESULTS
+--------------------------------------------------------------------------------
+USP 1
+Start Time: --                            End Time: 18/05/2026 17:23:07         
+Taps/Min: 300                             Drop (mm): 14                         
+Expected: 300 (+/-15)                     Actual: 302                           
+Elapsed: 60 s                             Status: Pass                          
+
+USP 2
+Start Time: --                            End Time: 18/05/2026 17:24:26         
+Taps/Min: 250                             Drop (mm): 3                          
+Expected: 250 (+/-15)                     Actual: 250                           
+Elapsed: 60 s                             Status: Pass                          
+
+
+REMARKS
+--------------------------------------------------------------------------------
+Remarks: gyvyh                            
+
+
+APPROVAL
+--------------------------------------------------------------------------------
+Operated by: rahul                        Employee ID: Rahul                    
+Result: Pass                              Approved By: Factory                  
+Approver ID: rlerlt                       Approved At: 18/05/2026 17:24:47
+

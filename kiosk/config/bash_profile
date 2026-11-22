@@ -1,0 +1,5 @@
+# CFR kiosk operator shell (tty1 first-boot / tty3 product switch).
+# Display is started by kiosk-display.service only after `sudo run <project>`.
+if [ -f /opt/kiosk/scripts/kiosk_firstboot_banner.sh ]; then
+  /bin/bash /opt/kiosk/scripts/kiosk_firstboot_banner.sh
+fi

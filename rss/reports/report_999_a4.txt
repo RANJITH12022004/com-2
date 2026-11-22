@@ -1,0 +1,43 @@
+================================================================================
+                              RAISE LAB EQUIPMENT                               
+
+                             FRIABILITY TEST REPORT                             
+================================================================================
+Company: RAM                              Model No: THYY                        
+Serial No: THY                            Location: dd                          
+Instrument ID: qq                         Last Val: 18/05/2026                  
+Next Val Due: 18/05/2027                  
+
+
+TEST INFORMATION
+--------------------------------------------------------------------------------
+Test No: 0999                             Product: Sample Tablet                
+Batch: B-SAMPLE-001                       Operator: Test Operator               
+Test Type: Friability                     Test Method: COUNT                    
+Drops/Min: --                             Drop Height: --                       
+Total Taps: --                            Test Start: 17/06/2026 11:53:55       
+Completed: 17/06/2026 11:53:55            Test Status: Completed                
+Test Duration: 00:04:00                   
+
+TEST DATA: No test data recorded
+
+REMARKS
+--------------------------------------------------------------------------------
+Comments: Sample print verification       
+
+
+================================================================================
+STATISTICS
+--------------------------------------------------------------------------------
+Friability (%): 0.5
+Initial weight (g): 6.5
+Final weight (g): 6.47
+Rotations completed: 100
+
+
+APPROVAL
+--------------------------------------------------------------------------------
+Operated by: Test Operator                Employee ID: EMP001                   
+Drum 1 Pass/Fail: --                      Approved By: Admin                    
+Approver ID: --                           Approved At: --
+

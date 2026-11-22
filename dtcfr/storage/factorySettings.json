@@ -1,0 +1,45 @@
+{
+  "lastValidationDate": "29/10/2026",
+  "companyName": "RAISE  LAB",
+  "companyLocation": "HYD",
+  "serialNo": "2606414",
+  "modelNo": "RLT-2B",
+  "instrumentId": "RLE-112",
+  "firmware": "RDA -LT v1.0.0",
+  "installedBy": "Rahul",
+  "maxRecipes": 150,
+  "maxUsers": 50,
+  "maxAdmins": 50,
+  "maxSupervisors": 50,
+  "biometricEnabled": true,
+  "passwordResetPeriodDays": 90,
+  "autoLogoutMinutes": 2,
+  "nextValidationDate": "29/10/2027",
+  "enabledBeakers": "1",
+  "defaultBasket": 1,
+  "defaultTubeCount": 1,
+  "installationDate": "2026-10-29",
+  "maxQa": 50,
+  "validationDatesByBeaker": {
+    "1": {
+      "lastValidationDate": "04-08-2026",
+      "nextValidationDate": "04-08-2027",
+      "dueIntervalMonths": 12
+    }
+  },
+  "dueIntervalMonths": 6,
+  "dueKind": "validation",
+  "maxVacuumMmHg": 650,
+  "recipeVacuumPresets": [
+    300,
+    400,
+    600
+  ],
+  "recipeTimePresetsSec": [
+    120,
+    60,
+    90
+  ],
+  "calibrationTargetVacuumMmHg": 400,
+  "calibrationReleaseTimeSec": 80
+}

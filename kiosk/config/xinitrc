@@ -1,0 +1,30 @@
+#!/bin/bash
+# Managed by /opt/kiosk/scripts/install_kiosk_system.sh — do not edit on device; edit this template.
+
+xset -dpms 2>/dev/null || true
+xset s off 2>/dev/null || true
+xset s noblank 2>/dev/null || true
+
+command -v unclutter >/dev/null 2>&1 && unclutter -idle 0 -root &
+
+export DISPLAY="${DISPLAY:-:0}"
+export CHROMIUM_OZONE_PLATFORM="${CHROMIUM_OZONE_PLATFORM:-x11}"
+if [[ -z "${XDG_RUNTIME_DIR:-}" || ! -d "${XDG_RUNTIME_DIR}" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  mkdir -p "${XDG_RUNTIME_DIR}" 2>/dev/null || true
+fi
+
+KIOSK_URL="${KIOSK_URL:-http://127.0.0.1:5000/}"
+for _ in $(seq 1 60); do
+  if curl -sf --connect-timeout 1 "${KIOSK_URL}" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.25
+done
+
+# Before Chromium: force connected panel primary @ 1024x600 and clear VNC overlays.
+if [[ -x /opt/kiosk/scripts/kiosk_fix_display.sh ]]; then
+  /bin/bash /opt/kiosk/scripts/kiosk_fix_display.sh || true
+fi
+
+exec /bin/bash /opt/kiosk/scripts/launch_chromium_kiosk.sh

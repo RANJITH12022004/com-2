@@ -1,0 +1,13 @@
+[Unit]
+Description=CFR kiosk health check (storage + API + display)
+After=kiosk-bridge.service kiosk-display.service
+ConditionPathExists=/etc/kiosk/active.env
+
+[Service]
+Type=oneshot
+Environment=INTERNAL_USB_PATH=/media/usb_internal
+Environment=KIOSK_URL=http://127.0.0.1:5000/
+EnvironmentFile=-/etc/kiosk/active.env
+# Run as root so fsck/remount always works without relying on sudoers
+ExecStart=/bin/bash /opt/kiosk/scripts/kiosk_watchdog.sh
+Nice=10
