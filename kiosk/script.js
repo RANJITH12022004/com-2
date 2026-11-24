@@ -498,9 +498,9 @@ function goToPage(pageName) {
         'shape-selection': 'Test Setup',
         'quick-test': 'New Recipe',
         'manage-recipes': 'Manage Recipes',
-        'manage-user-groups': 'Profile Powers',
-        'disabled-user-groups': 'Disabled Profile Powers',
-        'edit-user-group': 'Profile Power',
+        'manage-user-groups': 'Manage Profile Powers',
+    'disabled-user-groups': 'Disabled Profile Powers',
+        'edit-user-group': 'User Group',
         'param-tolerance': 'Tolerance',
         'datetime': 'Date and Time',
         'user-profile': 'User Profile',
@@ -721,7 +721,7 @@ function goBack() {
         editingMemberId = null;
         if (typeof window !== 'undefined') window.editingMemberId = null;
         goToPage((typeof canEditMembers === 'function' && canEditMembers()) ? 'manage-members' : 'user-profile');
-    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-disabled-user-groups' || pageId === 'page-edit-user-group') {
+    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-edit-user-group') {
         if (pageId === 'page-edit-user-group') goToPage('manage-user-groups');
         else goToPage('settings');
     } else {
@@ -7769,6 +7769,7 @@ function updateSettingsVisibility() {
         el.style.display = ok ? '' : 'none';
     }
     showIf('.settings-datetime', 'edit-datetime');
+    showIf('.settings-user-groups', 'user-manage');
     showIf('.settings-recipes', 'recipe-list');
     var disableCard = document.querySelector('.settings-disable');
     if (disableCard) {
