@@ -766,6 +766,13 @@ def save_user_group(group_data: Dict[str, Any]) -> int:
                 _save_user_groups_raw(groups)
                 return int(group_id)
         raise ValueError("Group not found")
+    if group_id is None:
+        active_count = 0
+        for g in groups:
+            if str(g.get("status") or "active").strip().lower() == "active":
+                active_count += 1
+        if active_count >= 10:
+            raise ValueError("Maximum of 10 profile power groups allowed.")
     next_id = 1
     for g in groups:
         try:
@@ -795,6 +802,34 @@ def disable_user_group(group_id: int) -> Dict[str, Any]:
             _save_user_groups_raw(groups)
             return updated
     raise ValueError("Group not found")
+
+
+def enable_user_group(group_id: int) -> Dict[str, Any]:
+    """Re-enable a disabled user group. Caps active groups at 10."""
+    groups = _load_user_groups_raw()
+    target = None
+    target_idx = None
+    active_count = 0
+    for i, g in enumerate(groups):
+        st = str(g.get("status") or "active").strip().lower()
+        if st == "active":
+            active_count += 1
+        if int(g.get("id") or 0) == int(group_id):
+            target = g
+            target_idx = i
+    if target is None:
+        raise ValueError("Group not found")
+    if str(target.get("status") or "active").strip().lower() == "active":
+        return dict(target)
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
+    updated = dict(target)
+    updated["status"] = "active"
+    updated["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+    groups[target_idx] = updated
+    _save_user_groups_raw(groups)
+    return updated
+
 
 
 # =================== REPORT OPERATIONS ==========================
@@ -966,50 +1001,61 @@ def count_active_supervisor_members() -> int:
 
 
 def _check_member_limits(members: List[Dict], member_data: Dict[str, Any], existing_member: Optional[Dict] = None):
-    """Check factory limits for users, admins, reviewers, and QA. Raise ValueError if exceeded."""
+    """Check factory headcount limits. Role-specific caps only for legacy fixed roles."""
+    LEGACY_FIXED_ROLES_FOR_CAPS = {"admin", "supervisor", "qa", "user", "reviewer", "operator"}
     fs = get_factory_settings()
     max_users = int(fs.get("maxUsers") or 10)
     max_admins = int(fs.get("maxAdmins") or 2)
     max_supervisors = int(fs.get("maxSupervisors") or 3)
     max_qa = int(fs.get("maxQa") or 3)
 
-    def count_role(ms: List, r: str) -> int:
-        return sum(1 for m in ms if str(m.get("role", "")).strip().lower() == r)
+    def _is_active(m):
+        return str(m.get("status") or "active").strip().lower() != "disabled"
 
-    new_role = str(member_data.get("role", "User")).strip().lower()
-    users = count_role(members, "user")
+    def count_role(ms: List, r: str) -> int:
+        return sum(1 for m in ms if _is_active(m) and str(m.get("role", "")).strip().lower() == r)
+
+    active_members = [m for m in members if _is_active(m)]
+    total = len(active_members)
+    if existing_member and _is_active(existing_member):
+        # Replacing an existing active member does not increase headcount.
+        pass
+    else:
+        total += 1
+    if total > max_users:
+        raise ValueError("Your limit for users reached. Contact support for upgrade.")
+
+    new_role = str(member_data.get("role", "") or "").strip().lower()
+    if new_role not in LEGACY_FIXED_ROLES_FOR_CAPS:
+        # User Group names are not Admin/QA/Supervisor/User — skip legacy role caps.
+        return
+
     admins = count_role(members, "admin")
     supervisors = count_role(members, "supervisor")
     qa = count_role(members, "qa")
 
     if existing_member:
         old_role = str(existing_member.get("role", "")).strip().lower()
-        if old_role == "user":
-            users -= 1
-        elif old_role == "admin":
+        if old_role == "admin":
             admins -= 1
         elif old_role == "supervisor":
             supervisors -= 1
         elif old_role == "qa":
             qa -= 1
 
-    if new_role == "user":
-        users += 1
-    elif new_role == "admin":
+    if new_role == "admin":
         admins += 1
     elif new_role == "supervisor":
         supervisors += 1
     elif new_role == "qa":
         qa += 1
 
-    if users > max_users:
-        raise ValueError("Your limit for users reached. Contact support for upgrade.")
     if admins > max_admins:
         raise ValueError("Your limit for admins reached. Contact support for upgrade.")
     if supervisors > max_supervisors:
         raise ValueError("Your limit for reviewers reached. Contact support for upgrade.")
     if qa > max_qa:
-        raise ValueError("Your limit for QA profiles reached. Contact support for upgrade.")
+        raise ValueError("Your limit for QA reached. Contact support for upgrade.")
 
 
 def _member_username_key(member: Dict[str, Any]) -> str:
@@ -1594,9 +1640,11 @@ _FACTORY_RESET_EMPTY_JSON = {
     "reports.json": [],
     "members.json": [],
     "users.json": [],
+    "userGroups.json": [],
 }
 _FACTORY_RESET_DELETE_FILES = (
     "members.json.bak",
+    "userGroups.json.bak",
     "recipes.json.bak",
     "reports.json.bak",
     "users.json.bak",
@@ -1817,6 +1865,17 @@ def factory_reset() -> Dict[str, Any]:
         _wipe_reports_tree(reports_dir, stats)
         stats["reportRoots"] += 1
     clear_current_user()
+    ug_path = _get_storage_path("userGroups.json")
+    try:
+        _save_json_file(ug_path, [])
+    except Exception:
+        pass
+    try:
+        ug_bak = ug_path.with_suffix(ug_path.suffix + ".bak")
+        if ug_bak.exists():
+            ug_bak.unlink()
+    except Exception:
+        pass
     delete_session_power_audit_pending()
     if preserved_settings:
         save_factory_settings(preserved_settings)
@@ -1837,6 +1896,20 @@ def factory_reset() -> Dict[str, Any]:
 
 # =================== FACTORY SETTINGS ==========================
 
+ABSOLUTE_MAX_VACUUM_MMHG = 750
+DEFAULT_MAX_VACUUM_MMHG = 750
+
+
+def clamp_max_vacuum_mmhg(value, default=None) -> int:
+    if default is None:
+        default = DEFAULT_MAX_VACUUM_MMHG
+    try:
+        return max(1, min(ABSOLUTE_MAX_VACUUM_MMHG, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+
 
 def get_factory_settings() -> Dict[str, Any]:
     """Get factory settings."""
@@ -1854,11 +1927,18 @@ def get_factory_settings() -> Dict[str, Any]:
     if not isinstance(settings.get("recipeTimePresetsSec"), list) or len(settings["recipeTimePresetsSec"]) != 3:
         settings["recipeTimePresetsSec"] = [30, 60, 90]
     try:
-        settings["calibrationTargetVacuumMmHg"] = max(
-            1, min(650, int(settings.get("calibrationTargetVacuumMmHg", 400)))
+        settings["maxVacuumMmHg"] = clamp_max_vacuum_mmhg(
+            settings.get("maxVacuumMmHg", DEFAULT_MAX_VACUUM_MMHG)
         )
     except (TypeError, ValueError):
-        settings["calibrationTargetVacuumMmHg"] = 400
+        settings["maxVacuumMmHg"] = DEFAULT_MAX_VACUUM_MMHG
+    max_vacuum = settings["maxVacuumMmHg"]
+    try:
+        settings["calibrationTargetVacuumMmHg"] = max(
+            1, min(max_vacuum, int(settings.get("calibrationTargetVacuumMmHg", 400)))
+        )
+    except (TypeError, ValueError):
+        settings["calibrationTargetVacuumMmHg"] = min(400, max_vacuum)
     try:
         settings["calibrationReleaseTimeSec"] = max(
             1, min(5999, int(settings.get("calibrationReleaseTimeSec", 80)))
@@ -1906,9 +1986,9 @@ def save_factory_settings(settings: Dict[str, Any]):
                 val = default
             merged[key] = val
     try:
-        max_vacuum = max(1, min(650, int(merged.get("maxVacuumMmHg", 650))))
+        max_vacuum = clamp_max_vacuum_mmhg(merged.get("maxVacuumMmHg", DEFAULT_MAX_VACUUM_MMHG))
     except (ValueError, TypeError):
-        max_vacuum = 650
+        max_vacuum = DEFAULT_MAX_VACUUM_MMHG
     merged["maxVacuumMmHg"] = max_vacuum
 
     vacuum_defaults = [200, 400, 600]

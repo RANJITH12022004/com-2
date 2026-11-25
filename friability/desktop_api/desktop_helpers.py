@@ -13,15 +13,14 @@ from desktop_api import rbac_compat
 
 
 def display_role_label(role_str):
-    role = str(role_str or "").strip().lower()
-    labels = {
-        "factory": "Factory",
-        "admin": "Admin",
-        "supervisor": "Supervisor",
-        "operator": "Operator",
-        "qa": "QA",
-    }
-    return labels.get(role, role_str or "—")
+    raw = str(role_str or "").strip()
+    role = raw.lower()
+    if role == "supervisor":
+        return "Reviewer"
+    if role == "factory":
+        return "Factory"
+    # User Group names and other roles pass through unchanged.
+    return raw or "—"
 
 
 def password_strength_error(password: str) -> str:

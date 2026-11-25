@@ -673,6 +673,12 @@ def save_user_group(group_data: Dict[str, Any]) -> int:
                 _save_user_groups_raw(groups)
                 return int(group_id)
         raise ValueError("Group not found")
+    active_count = 0
+    for g in groups:
+        if str(g.get("status") or "active").strip().lower() == "active":
+            active_count += 1
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
     next_id = 1
     for g in groups:
         try:
@@ -702,6 +708,34 @@ def disable_user_group(group_id: int) -> Dict[str, Any]:
             _save_user_groups_raw(groups)
             return updated
     raise ValueError("Group not found")
+
+
+
+def enable_user_group(group_id: int) -> Dict[str, Any]:
+    """Re-enable a disabled user group. Caps active groups at 10."""
+    groups = _load_user_groups_raw()
+    target = None
+    target_idx = None
+    active_count = 0
+    for i, g in enumerate(groups):
+        st = str(g.get("status") or "active").strip().lower()
+        if st == "active":
+            active_count += 1
+        if int(g.get("id") or 0) == int(group_id):
+            target = g
+            target_idx = i
+    if target is None:
+        raise ValueError("Group not found")
+    if str(target.get("status") or "active").strip().lower() == "active":
+        return dict(target)
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
+    updated = dict(target)
+    updated["status"] = "active"
+    updated["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+    groups[target_idx] = updated
+    _save_user_groups_raw(groups)
+    return updated
 
 
 def list_disabled_recipes():
@@ -1860,6 +1894,18 @@ def factory_reset() -> Dict[str, Any]:
         if tr_bak.exists():
             tr_bak.unlink()
     except OSError:
+        pass
+    
+    ug_path = _get_storage_path("userGroups.json")
+    try:
+        _save_json_file(ug_path, {"groups": []})
+    except Exception:
+        pass
+    try:
+        ug_bak = ug_path.with_suffix(ug_path.suffix + ".bak")
+        if ug_bak.exists():
+            ug_bak.unlink()
+    except Exception:
         pass
     return {
         "deleted": {

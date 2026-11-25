@@ -1605,11 +1605,16 @@ body {
 
 
 .settings-user-groups {
-    background: linear-gradient(135deg, #14b8a6, #0d9488);
+    background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+    color: #fff !important;
 }
-
 .settings-user-groups:hover {
-    background: linear-gradient(135deg, #2dd4bf, #14b8a6);
+    background: linear-gradient(135deg, #818cf8, #6366f1) !important;
+}
+.settings-user-groups .settings-icon,
+.settings-user-groups .settings-icon svg,
+.settings-user-groups h3 {
+    color: #fff !important;
 }
 
 .settings-card p {
@@ -9759,4 +9764,11 @@ body.keyboard-open {
     box-sizing: border-box;
     gap: 2px;
     overflow: visible;
+}
+
+.permission-card.is-locked {
+    cursor: default;
+}
+.permission-card.is-locked:not(.is-selected) {
+    opacity: 0.45;
 }

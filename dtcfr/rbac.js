@@ -18,7 +18,7 @@ var ROLE_RESTRICTIONS = {
     'factory-settings': 'view-only',
     'factory-reset': 'no-access',
     // Soft caps only — cards still grant the feature; these limit write actions.
-    // user-manage is NOT view-only: Reviewer with perm_profile_admin must Edit Profile.
+    'user-manage': 'view-only',
     'reports-delete': 'view-only',
   },
   user: {
@@ -157,6 +157,9 @@ var SCREEN_FEATURE_MAP = {
   'add-member': 'user-add',
   'locked-members': 'user-manage',
   'disabled-members': 'user-manage',
+  'manage-user-groups': 'user-manage',
+  'disabled-user-groups': 'user-manage',
+  'edit-user-group': 'user-manage',
   'disable-recipes': 'disable-recipes',
   export: 'export-usb',
   'member-biometric': 'profile',
@@ -166,6 +169,8 @@ var SCREEN_FEATURE_MAP = {
 var ACTION_FEATURE_MAP = {
   'add-member': 'user-add',
   'edit-member': 'user-manage',
+  'manage-user-groups': 'user-manage',
+  'edit-user-group': 'user-manage',
   'delete-member': 'user-delete',
   'unlock-member': 'user-unlock',
   'enable-member': 'user-enable',

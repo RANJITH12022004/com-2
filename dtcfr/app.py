@@ -1584,7 +1584,7 @@ def _member_permission_initial_detail(member: dict, username: str, role: str = "
     ]
     labels = _permission_card_labels(_member_permission_card_set(member))
     if labels:
-        parts.append("Permissions granted: {}".format(", ".join(labels)))
+        parts.append("Permissions: {}".format(", ".join(labels)))
     return " | ".join(parts)
 
 
@@ -1595,13 +1595,17 @@ def _member_permission_change_detail(before_member: dict, after_member: dict, us
     disabled = before_cards - after_cards
     if not enabled and not disabled:
         return ""
-    parts = ["Profile updated for {}".format(username or "--")]
+    role_label = _display_role_label((after_member or {}).get("role") or (before_member or {}).get("role") or "")
+    who = username or "--"
+    if role_label:
+        who = "{} ({})".format(who, role_label)
+    parts = ["Permissions updated for {}".format(who)]
     enabled_labels = _permission_card_labels(enabled)
     disabled_labels = _permission_card_labels(disabled)
     if enabled_labels:
-        parts.append("Permissions granted: {}".format(", ".join(enabled_labels)))
+        parts.append("Enabled: {}".format(", ".join(enabled_labels)))
     if disabled_labels:
-        parts.append("Permissions revoked: {}".format(", ".join(disabled_labels)))
+        parts.append("Disabled: {}".format(", ".join(disabled_labels)))
     return " | ".join(parts)
 
 
@@ -1730,33 +1734,17 @@ def _require_user_manage_or_self(member_id: int):
 
 
 def _self_profile_payload_from_request(existing: dict, payload: dict) -> dict:
-    """Self-service profile: name, optional password, and permission cards. User ID/role locked.
+    """Self-service profile: only display name may change here.
 
-    Password changes should normally use POST /api/data/auth/change-password (current + new),
-    but direct PUT with a new password is still honored for parity with other self-edit flows.
+    Password changes must use POST /api/data/auth/change-password (current + new).
     """
     out = dict(existing)
-    out["username"] = existing.get("username")
-    out["role"] = existing.get("role")
-    if "status" in existing:
-        out["status"] = existing.get("status")
-    if "failedAttempts" in existing:
-        out["failedAttempts"] = existing.get("failedAttempts")
     if "name" in payload:
         name = str(payload.get("name") or "").strip()
         if name:
             out["name"] = name
-    new_pwd = payload.get("password")
-    if new_pwd is not None and str(new_pwd).strip():
-        pwd_err = _password_strength_error(str(new_pwd))
-        if pwd_err:
-            raise ValueError(pwd_err)
-        out["password"] = str(new_pwd)
-    if "featureOverrides" in payload and isinstance(payload.get("featureOverrides"), dict):
-        allow = payload.get("featureOverrides", {}).get("allow") or []
-        if not isinstance(allow, list):
-            allow = []
-        out["featureOverrides"] = {"allow": [str(k) for k in allow if k], "deny": []}
+    if payload.get("password") is not None and str(payload.get("password") or "").strip():
+        raise ValueError("Use Change Password (current password required) to update your password.")
     return out
 
 
@@ -3079,7 +3067,11 @@ def update_member(member_id):
         old_password = str((before_member or {}).get("password") or "")
         new_password = str(member_data.get("password") or "")
         password_changed = "password" in member_data and new_password not in ("", old_password)
-        if password_changed and not is_self:
+        if password_changed:
+            if is_self:
+                return jsonify({
+                    "error": "Use Change Password (current password required) to update your password.",
+                }), 400
             pwd_err = _password_strength_error(new_password)
             if pwd_err:
                 return jsonify({"error": pwd_err}), 400
@@ -3091,10 +3083,7 @@ def update_member(member_id):
             "role": (cur.get("role") or "").strip() or "--",
         }
         uname = updated.get("username") or updated.get("name") or ""
-        permission_detail = _member_permission_change_detail(before_member, updated, uname)
-        profile_detail = _member_profile_change_detail(before_member, updated, uname)
-        profile_or_perms_changed = bool(permission_detail or profile_detail)
-        if password_changed and not profile_or_perms_changed:
+        if password_changed:
             _audit_event(
                 action="Password changed",
                 outcome="success",
@@ -3105,17 +3094,14 @@ def update_member(member_id):
                 target_user=uname,
                 signature=sig,
             )
-        elif profile_or_perms_changed:
-            parts = []
-            if profile_detail:
-                parts.append(profile_detail)
-            if permission_detail:
-                parts.append(permission_detail)
-            if password_changed:
-                parts.append("Password also changed")
-            update_details = " | ".join(parts) if parts else "Profile updated for {}".format(uname or "--")
+        permission_detail = _member_permission_change_detail(before_member, updated, uname)
+        profile_detail = _member_profile_change_detail(before_member, updated, uname)
+        update_details = permission_detail or profile_detail
+        if not update_details and not password_changed:
+            update_details = "Profile updated for {}".format(uname or "--")
+        if update_details:
             _audit_event(
-                action="Profile updated",
+                action="User update",
                 outcome="success",
                 entity_type="member",
                 entity_id=member_id,
@@ -3250,59 +3236,6 @@ def unlock_member_route(member_id):
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error unlocking member")
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
-def reset_member_password_route(member_id):
-    """Admin unlock follow-up: set a new password without requiring the old one."""
-    if not (_session_has_internal("user-unlock") or _session_has_internal("user-manage")):
-        return jsonify({"error": "Forbidden. Password reset requires unlock or profile management permission."}), 403
-    try:
-        before_member = data_service.get_member(member_id)
-        if not before_member:
-            return jsonify({"error": "Member not found"}), 404
-        payload = request.get_json(force=True, silent=True) or {}
-        new_pwd = str(payload.get("password") or payload.get("newPassword") or "").strip()
-        confirm = str(payload.get("confirmPassword") or "").strip()
-        if not new_pwd:
-            return jsonify({"error": "New password is required."}), 400
-        if confirm and confirm != new_pwd:
-            return jsonify({"error": "Password and Confirm Password do not match."}), 400
-        pwd_err = _password_strength_error(new_pwd)
-        if pwd_err:
-            return jsonify({"error": pwd_err}), 400
-        update = dict(before_member)
-        update["id"] = member_id
-        update["password"] = new_pwd
-        update["mustChangePassword"] = False
-        update["failedAttempts"] = 0
-        update["status"] = "active"
-        cur = data_service.get_current_user() or {}
-        data_service.save_member(update, acting_user_id=cur.get("id"))
-        updated = data_service.get_member(member_id) or update
-        uname = updated.get("username") or updated.get("name") or ""
-        sig = {
-            "mode": "session",
-            "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
-            "role": (cur.get("role") or "").strip() or "--",
-        }
-        _audit_event(
-            action="Password reset",
-            outcome="success",
-            entity_type="member",
-            entity_id=member_id,
-            entity_name=uname,
-            details="Password reset for {} by {}".format(uname, sig.get("username") or "--"),
-            target_user=uname,
-            signature=sig,
-        )
-        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
-        return jsonify({"success": True, "member": safe}), 200
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
 
 
@@ -3454,6 +3387,38 @@ def delete_user_group(group_id):
     except Exception as e:
         app.logger.exception("Error disabling user group")
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups/<int:group_id>/enable", methods=["POST"])
+def enable_user_group_route(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        enabled = data_service.enable_user_group(group_id)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group enabled",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(enabled or {}).get("name") or "",
+            details="User group enabled: {}".format((enabled or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"success": True, "group": enabled}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error enabling user group")
+        return jsonify({"error": str(e)}), 500
+
+
+
 
 
 # =================== DATA: FACTORY SETTINGS ==========================

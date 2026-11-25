@@ -83,8 +83,8 @@
             </p>
             <div class="form-group">
                 <label for="cal-gauge-pressure-input">Actual Pressure (mmHg) <span class="required">*</span></label>
-                <input type="number" id="cal-gauge-pressure-input" class="input-field cal-actual-vacuum-input"
-                    min="1" max="650" step="0.1" placeholder="Enter actual" inputmode="decimal"
+                <input type="text" id="cal-gauge-pressure-input" class="input-field cal-actual-vacuum-input"
+                    min="1" max="750" data-vacuum-input="true" data-max="750" step="0.1" placeholder="Enter actual" inputmode="decimal"
                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
             </div>
             <div class="role-modal-buttons">
@@ -354,8 +354,8 @@
                                 <div class="qt-param-grid">
                                     <div class="qt-param-block">
                                         <label class="qt-field-label" for="quick-vacuum-mmhg">Vacuum (mmHg)</label>
-                                        <input type="number" id="quick-vacuum-mmhg" class="input-field qt-input-metric"
-                                            min="1" max="650" inputmode="numeric"
+                                        <input type="text" id="quick-vacuum-mmhg" class="input-field qt-input-metric"
+                                            min="1" max="750" data-vacuum-input="true" data-max="750" inputmode="numeric"
                                             oninput="if(typeof syncQuickVacuumPreset==='function') syncQuickVacuumPreset();"
                                             onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                                         <div class="qt-preset-row" role="group" aria-label="Vacuum presets">
@@ -649,8 +649,8 @@
                                 <div class="qt-param-grid">
                                     <div class="qt-param-block">
                                         <label class="qt-field-label" for="recipe-vacuum-mmhg">Vacuum (mmHg)</label>
-                                        <input type="number" id="recipe-vacuum-mmhg" class="input-field qt-input-metric"
-                                            min="1" max="650" inputmode="numeric"
+                                        <input type="text" id="recipe-vacuum-mmhg" class="input-field qt-input-metric"
+                                            min="1" max="750" data-vacuum-input="true" data-max="750" inputmode="numeric"
                                             oninput="if(typeof syncRecipeVacuumPreset==='function') syncRecipeVacuumPreset(); if(typeof updateCreateRecipeContinueButton==='function') updateCreateRecipeContinueButton();"
                                             onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                                         <div class="qt-preset-row" role="group" aria-label="Vacuum presets">
@@ -849,11 +849,6 @@
                             <label>Role</label>
                             <select id="audit-filter-role">
                                 <option value="">All</option>
-                                <option value="Admin">Admin</option>
-                                <option value="Supervisor">Reviewer</option>
-                                <option value="QA">QA</option>
-                                <option value="User">User</option>
-                                <option value="--">--</option>
                             </select>
                             <label>Action</label>
                             <select id="audit-filter-action">
@@ -1287,8 +1282,9 @@
                         <div class="quick-test-form form-grid create-recipe-form-grid">
                             <div class="form-group full-width">
                                 <label for="vd-val-vacuum-mmhg">Vacuum (mmHg)</label>
-                                <input type="number" id="vd-val-vacuum-mmhg" class="input-field" min="1" max="650"
-                                    placeholder="Enter vacuum in mmHg"
+                                <input type="text" id="vd-val-vacuum-mmhg" class="input-field" min="1" max="750"
+                                    data-vacuum-input="true" data-max="750"
+                                    placeholder="Enter vacuum in mmHg" inputmode="numeric"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                             <div class="form-group full-width">
@@ -1528,8 +1524,8 @@
                             <div id="cal-gauge-entry-panel" class="validation-card calibration-gauge-entry-card cal-gauge-slot">
                                 <div class="validation-card-label">Actual pressure (external gauge)</div>
                                 <div class="calibration-gauge-entry-row">
-                                    <input type="number" id="cal-page-gauge-input" class="input-field cal-actual-vacuum-input"
-                                        min="1" max="650" step="0.1" placeholder="mmHg" inputmode="decimal" disabled
+                                    <input type="text" id="cal-page-gauge-input" class="input-field cal-actual-vacuum-input"
+                                        min="1" max="750" data-vacuum-input="true" data-max="750" step="0.1" placeholder="mmHg" inputmode="decimal" disabled
                                         onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                                     <button type="button" class="btn btn-primary" id="btn-calibration-apply" disabled
                                         onclick="submitVacuumCalibrationGauge()">Calibrate</button>
@@ -1657,7 +1653,7 @@
                                     <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
                                 </svg>
                             </div>
-                            <h3>Manage User Groups</h3>
+                            <h3>Profile Powers</h3>
                         </button>
                         <button class="settings-card settings-disable" onclick="goToPage('disable-recipes')">
                             <div class="settings-icon">
@@ -1781,12 +1777,15 @@
                         <div class="role-modal">
                             <h3 id="role-modal-title">Change Role</h3>
                             <p id="role-modal-current">Current Role: User</p>
-                            <div class="role-modal-buttons">
-                                <button class="btn-role-select btn-role-admin" onclick="confirmRoleChange('Admin')">Admin</button>
-                                <button class="btn-role-select btn-role-supervisor" onclick="confirmRoleChange('Supervisor')">Reviewer</button>
-                                <button class="btn-role-select btn-role-qa" onclick="confirmRoleChange('QA')">QA</button>
-                                <button class="btn-role-select btn-role-user" onclick="confirmRoleChange('User')">User</button>
-                                <button class="btn-role-select btn-role-cancel" onclick="closeRoleModal()">Cancel</button>
+                            <div class="role-modal-buttons" style="flex-direction:column;align-items:stretch;gap:10px;">
+                                <label for="role-modal-user-group" style="text-align:left;">Profile Power</label>
+                                <select id="role-modal-user-group" class="input-field">
+                                    <option value="">— Select profile power —</option>
+                                </select>
+                                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+                                    <button type="button" class="btn-role-select btn-role-cancel" onclick="closeRoleModal()">Cancel</button>
+                                    <button type="button" class="btn btn-primary" onclick="if (typeof confirmRoleChangeFromGroup === 'function') confirmRoleChangeFromGroup();">Save</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1906,21 +1905,16 @@
                             </div>
                         </div>
 
-                        <div class="role-selection-container">
+                        <div class="role-selection-container" id="add-member-role-selection" style="display:none;">
                             <label>Role</label>
-                            <div class="role-options">
-                                <button type="button" class="role-btn active" data-role="User" onclick="selectRole('User')">User</button>
-                                <button type="button" class="role-btn" data-role="Supervisor" onclick="selectRole('Supervisor')">Reviewer</button>
-                                <button type="button" class="role-btn" data-role="QA" onclick="selectRole('QA')">QA</button>
-                                <button type="button" class="role-btn" data-role="Admin" onclick="selectRole('Admin')">Admin</button>
-                            </div>
-                            <input type="hidden" id="selected-role" value="User">
+                            <input type="hidden" id="selected-role" value="">
                         </div>
 
                         <div class="form-group full-width" id="add-member-user-group-wrap" style="margin: 12px 0;">
-                            <label for="add-member-user-group">User Group (optional)</label>
-                            <select id="add-member-user-group" class="input-field" onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
-                                <option value="">— Select a group to auto-select permissions —</option>
+                            <label for="add-member-user-group">Profile Power <span style="color:#b91c1c;">*</span></label>
+                            <select id="add-member-user-group" class="input-field" required
+                                onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
+                                <option value="">— Select profile power —</option>
                             </select>
                         </div>
 
@@ -1939,14 +1933,18 @@
                     </div>
                 </div>
 
-                <div class="page" id="page-manage-user-groups">
+                                <div class="page" id="page-manage-user-groups">
                     <div class="manage-recipes-container">
-                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;">
-                            <h2 class="section-title" style="margin:0;">Manage User Groups</h2>
-                            <button class="btn btn-primary" onclick="startUserGroupCreation()">Create User Group</button>
+                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+                            <h2 class="section-title" style="margin:0;">Manage Profile Powers</h2>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <button class="btn member-status-btn member-status-btn-current" disabled>Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-disabled" onclick="goToPage('disabled-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'disabled' });">Disabled Groups</button>
+                                <button class="btn btn-primary" onclick="startUserGroupCreation()">Create Profile Power</button>
+                            </div>
                         </div>
-                        <div id="user-groups-empty-state" class="empty-state" style="display:none;">No user groups yet. Create one to use as a permission blueprint.</div>
-                        <table id="user-groups-table" class="members-table" style="width:100%;">
+                        <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
+<table id="user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -1959,6 +1957,30 @@
                     </div>
                 </div>
 
+                
+                <div class="page" id="page-disabled-user-groups">
+                    <div class="manage-recipes-container">
+                        <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+                            <h2 class="section-title" style="margin:0;">Disabled Profile Powers</h2>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <button class="btn member-status-btn" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-disabled member-status-btn-current" disabled>Disabled Groups</button>
+                            </div>
+                        </div>
+                        <div id="disabled-user-groups-empty-state" class="empty-state" style="display:none;">No disabled profile powers.</div>
+                        <table id="disabled-user-groups-table" class="members-table" style="width:100%;">
+                            <thead>
+                                <tr>
+                                    <th>Group Name</th>
+                                    <th>Permissions</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="disabled-user-groups-table-body"></tbody>
+                        </table>
+                    </div>
+                </div>
+
                 <div class="page" id="page-edit-user-group">
                     <div class="add-member-container">
                         <h2 class="section-title" id="user-group-page-title">Create User Group</h2>
@@ -1966,7 +1988,7 @@
                             <div class="form-group full-width">
                                 <label for="user-group-name">Group Name</label>
                                 <input type="text" id="user-group-name" class="input-field"
-                                    placeholder="e.g. Reviewer Pack"
+                                    placeholder="e.g. Operator Pack"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                         </div>
@@ -2098,7 +2120,8 @@
                             </div>
                             <div class="form-group">
                                 <label>Calibration Target Vacuum (mmHg)</label>
-                                <input type="number" id="factory-cal-target-vacuum" class="input-field" min="1" max="650"
+                                <input type="text" id="factory-cal-target-vacuum" class="input-field" min="1" max="750"
+                                    data-vacuum-input="true" data-max="750" inputmode="numeric"
                                     placeholder="400" value="400"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                                 <p class="section-subtitle" style="margin-top:6px;font-size:13px;">Automatic evacuation target for vacuum pressure calibration (default 400 mmHg).</p>
@@ -2112,27 +2135,28 @@
                             </div>
                             <div class="form-group">
                                 <label>Maximum Vacuum (mmHg)</label>
-                                <input type="number" id="factory-max-vacuum-mmhg" class="input-field" min="1" max="650"
-                                    placeholder="650" value="650"
+                                <input type="text" id="factory-max-vacuum-mmhg" class="input-field" min="1" max="750"
+                                    data-vacuum-input="true" data-max="750" inputmode="numeric"
+                                    placeholder="750" value="750"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                                 <p class="section-subtitle" style="margin-top:6px;font-size:13px;">Maximum settable vacuum for validation. Cannot exceed 650 mmHg.</p>
                             </div>
                             <div class="form-group factory-preset-field">
                                 <label>Vacuum Preset 1 (mmHg)</label>
-                                <input type="number" id="factory-recipe-vacuum-preset-1" class="input-field"
-                                    min="1" max="650" value="200"
+                                <input type="text" id="factory-recipe-vacuum-preset-1" class="input-field"
+                                    min="1" max="750" data-vacuum-input="true" data-max="750" inputmode="numeric" value="200"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                             <div class="form-group factory-preset-field">
                                 <label>Vacuum Preset 2 (mmHg)</label>
-                                <input type="number" id="factory-recipe-vacuum-preset-2" class="input-field"
-                                    min="1" max="650" value="400"
+                                <input type="text" id="factory-recipe-vacuum-preset-2" class="input-field"
+                                    min="1" max="750" data-vacuum-input="true" data-max="750" inputmode="numeric" value="400"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                             <div class="form-group factory-preset-field">
                                 <label>Vacuum Preset 3 (mmHg)</label>
-                                <input type="number" id="factory-recipe-vacuum-preset-3" class="input-field"
-                                    min="1" max="650" value="600"
+                                <input type="text" id="factory-recipe-vacuum-preset-3" class="input-field"
+                                    min="1" max="750" data-vacuum-input="true" data-max="750" inputmode="numeric" value="600"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                             <div class="form-group factory-preset-field">

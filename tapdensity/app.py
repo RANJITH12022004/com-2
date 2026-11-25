@@ -1197,14 +1197,13 @@ def _check_report_approved_for_print_export(report=None, report_id=None, report_
 
 
 def _display_role_label(role_str):
-    """User-facing role in approval lines (stored role Supervisor → Reviewer)."""
+    """Map legacy Supervisor→Reviewer; pass through User Group names unchanged."""
     r = str(role_str or "").strip()
     if not r:
-        return r
+        return "--"
     if r.lower() == "supervisor":
         return "Reviewer"
     return r
-
 
 def _rbac_member_from_session():
     """Member record (with normalized permissions) for RBAC, or factory stub user."""
@@ -3317,6 +3316,37 @@ def delete_user_group(group_id):
     except Exception as e:
         app.logger.exception("Error disabling user group")
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups/<int:group_id>/enable", methods=["POST"])
+def enable_user_group_route(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        enabled = data_service.enable_user_group(group_id)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group enabled",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(enabled or {}).get("name") or "",
+            details="User group enabled: {}".format((enabled or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"success": True, "group": enabled}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error enabling user group")
+        return jsonify({"error": str(e)}), 500
+
+
 
 
 # =================== DATA: FACTORY SETTINGS ==========================
@@ -6069,12 +6099,16 @@ def biometric_enroll_capture():
         if step not in (1, 2):
             return jsonify({"ok": False, "error": "step must be 1 or 2"}), 400
         member = data_service.get_member_by_username(username)
-        if not member:
+        draft_enroll = bool(payload.get("draftEnroll")) and not member
+        if not member and not draft_enroll:
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
-        status = str(member.get("status") or "active").strip().lower()
-        if status != "active":
-            return jsonify({"ok": False, "error": "Member account is not active"}), 403
-        before_member = dict(member)
+        if member:
+            status = str(member.get("status") or "active").strip().lower()
+            if status != "active":
+                return jsonify({"ok": False, "error": "Member account is not active"}), 403
+            before_member = dict(member)
+        else:
+            before_member = {}
         timeout_sec = float(payload.get("captureTimeoutSec") or BIOMETRIC_ENROLL_TIMEOUT_SEC)
 
         if step == 1:
@@ -6113,18 +6147,35 @@ def biometric_enroll_capture():
         finalized = biometric_service.finalize_enroll(template_id)
         _clear_enroll_session(username)
         if not finalized.get("ok"):
-            _audit_event(
-                action="Biometric enroll",
-                outcome="failed",
-                entity_type="member",
-                entity_id=member.get("id"),
-                entity_name=username,
-                details=finalized.get("error") or "Unknown error",
-                target_user=username,
-                before=before_member,
-                extra={"templateId": template_id},
-            )
+            if member:
+                _audit_event(
+                    action="Biometric enroll",
+                    outcome="failed",
+                    entity_type="member",
+                    entity_id=member.get("id"),
+                    entity_name=username,
+                    details=finalized.get("error") or "Unknown error",
+                    target_user=username,
+                    before=before_member,
+                    extra={"templateId": template_id},
+                )
             return jsonify(finalized), 400
+
+        if draft_enroll or not member:
+            _set_enroll_session(username, {
+                "templateId": template_id,
+                "pendingLink": True,
+                "draftEnroll": True,
+                "finishedAt": int(time.time()),
+            })
+            return jsonify({
+                "ok": True,
+                "step": 2,
+                "templateId": template_id,
+                "linked": False,
+                "pendingLink": True,
+                "message": "Fingerprint captured. Complete profile save to link it.",
+            }), 200
 
         previous_owner = data_service.get_member_by_fingerprint_template(template_id)
         if previous_owner and previous_owner.get("id") != member.get("id"):
@@ -6168,8 +6219,26 @@ def biometric_enroll_cancel():
         payload = request.get_json(force=True, silent=True) or {}
         username = str(payload.get("username") or "").strip()
         if username:
+            session = _get_enroll_session(username)
+            tid = session.get("templateId")
+            if session.get("pendingLink") or session.get("draftEnroll"):
+                try:
+                    if tid is not None:
+                        biometric_service.delete_template(int(tid))
+                except Exception:
+                    pass
             _clear_enroll_session(username)
-        return jsonify({"ok": True}), 200
+        try:
+            if hasattr(biometric_service, "request_cancel"):
+                biometric_service.request_cancel()
+        except Exception:
+            pass
+        try:
+            if hasattr(biometric_service, "cancel_and_idle"):
+                biometric_service.cancel_and_idle()
+        except Exception:
+            pass
+        return jsonify({"ok": True, "cancelled": True}), 200
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 

@@ -40,14 +40,7 @@ def password_strength_error(password: str) -> str:
 
 
 def self_profile_payload_from_request(existing: dict, payload: dict) -> dict:
-    """Self-service profile: name, optional password, and permission cards. User ID/role locked."""
     out = dict(existing)
-    out["username"] = existing.get("username")
-    out["role"] = existing.get("role")
-    if "status" in existing:
-        out["status"] = existing.get("status")
-    if "failedAttempts" in existing:
-        out["failedAttempts"] = existing.get("failedAttempts")
     if "name" in payload:
         name = str(payload.get("name") or "").strip()
         if name:
@@ -58,11 +51,6 @@ def self_profile_payload_from_request(existing: dict, payload: dict) -> dict:
         if pwd_err:
             raise ValueError(pwd_err)
         out["password"] = str(new_pwd)
-    if "featureOverrides" in payload and isinstance(payload.get("featureOverrides"), dict):
-        allow = payload.get("featureOverrides", {}).get("allow") or []
-        if not isinstance(allow, list):
-            allow = []
-        out["featureOverrides"] = {"allow": [str(k) for k in allow if k], "deny": []}
     return out
 
 

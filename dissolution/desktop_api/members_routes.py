@@ -36,9 +36,47 @@ def register_members_routes(bp, kiosk):
     @bp.route("/members", methods=["POST"])
     @auth_store.require_internal("user-add")
     def desktop_members_create(user):
-        return jsonify({
-            "error": "Profile creation is not allowed from the desktop client. Create users on the machine kiosk."
-        }), 403
+        try:
+            member_data = request.get_json(force=True, silent=True) or {}
+            if payload_has_protected_feature_overrides(member_data):
+                return jsonify({"error": "Protected features cannot be overridden."}), 400
+            if data_service.has_non_empty_feature_overrides(member_data) and not can_assign_feature_overrides(user):
+                return jsonify({"error": "Forbidden. Only Factory/Admin can assign feature overrides."}), 403
+            pwd = str(member_data.get("password") or "").strip()
+            if not pwd:
+                return jsonify({"error": "Password is required when adding a user."}), 400
+            pwd_err = password_strength_error(pwd)
+            if pwd_err:
+                return jsonify({"error": pwd_err}), 400
+            member_data["password"] = pwd
+            member_id = data_service.save_member(member_data)
+            prepare_desktop_created_member(member_id, pwd)
+            created = data_service.get_member(member_id) or dict(member_data)
+            sig = auth_store.desktop_signature(user)
+            uname = created.get("username") or created.get("name") or ""
+            urole = created.get("role") or ""
+            audit_event(
+                kiosk,
+                user,
+                action="Added new user",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details="Added new user: {} ({})".format(
+                    uname, display_role_label(urole) if urole else "—"
+                ),
+                target_user=uname,
+                after=data_service.sanitize_member_for_client(created) or created,
+                signature=sig,
+            )
+            audit_member_permissions_if_changed(kiosk, user, None, created, member_id=member_id)
+            safe = data_service.sanitize_member_for_client(created) or dict(created)
+            return jsonify({"id": member_id, "member": safe}), 201
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     @bp.route("/members/<int:member_id>", methods=["GET"])
     @auth_store.require_auth

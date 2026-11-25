@@ -791,11 +791,24 @@ def _audit_power_loss_aborted_report(report: dict) -> None:
     _audit_unclean_shutdown_aborted_report(report)
 
 
+def _report_is_approval_deferred(report: dict) -> bool:
+    """True when operator chose Approve later — leave pending in Unapproved Reports."""
+    if not isinstance(report, dict):
+        return False
+    val = report.get("approvalDeferred")
+    if val is True or val == 1:
+        return True
+    if isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    return False
+
+
 def _abort_pending_reports_after_power_loss(session_username=None):
     """Finalize pending test/validation reports after unclean shutdown.
 
     - Operator already aborted → keep Aborted (not power interruption).
     - Completed test/validation awaiting approval → power interruption.
+    - Approve-later (approvalDeferred) reports stay pending in Unapproved Reports.
     """
     aborted = 0
     for report in data_service.list_reports("all", include_pending=True) or []:
@@ -803,6 +816,8 @@ def _abort_pending_reports_after_power_loss(session_username=None):
         if rtype not in ("test", "validation"):
             continue
         if (report.get("reportApprovalStatus") or "").strip().lower() != "pending":
+            continue
+        if _report_is_approval_deferred(report):
             continue
         report = _persist_unclean_shutdown_aborted_report(report)
         _audit_unclean_shutdown_aborted_report(report)
@@ -828,6 +843,9 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
         except Exception:
             existing = None
         if existing and str(existing.get("reportApprovalStatus") or "").strip().lower() == "pending":
+            if _report_is_approval_deferred(existing):
+                data_service.clear_test_run_data()
+                return 0
             report = _persist_unclean_shutdown_aborted_report(existing)
             _audit_unclean_shutdown_aborted_report(report)
             data_service.clear_test_run_data()
@@ -840,6 +858,33 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
         data_service.clear_test_run_data()
         return 0
     td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
+    # If this run already produced a saved report (complete or abort), do not invent
+    # a second power-interruption copy from a leftover checkpoint/.bak.
+    cp_start = str(
+        (td.get("testStartTime") if isinstance(td, dict) else None)
+        or cp.get("createdAt")
+        or ""
+    ).strip()
+    if cp_start:
+        try:
+            for existing in data_service._load_reports_raw() or []:
+                etd = existing.get("testData") if isinstance(existing.get("testData"), dict) else {}
+                estart = str(
+                    etd.get("testStartTime")
+                    or existing.get("createdAt")
+                    or ""
+                ).strip()
+                if estart and estart == cp_start:
+                    app.logger.info(
+                        "Skipping duplicate unclean-shutdown report; checkpoint start %s "
+                        "already covered by report id %s",
+                        cp_start,
+                        existing.get("id"),
+                    )
+                    data_service.clear_test_run_data()
+                    return 0
+        except Exception:
+            app.logger.exception("Checkpoint duplicate-report guard failed")
     report_data = dict(cp)
     # Keep checkpoint timestamps available for duration stamping, then strip meta keys.
     enriched_input = dict(report_data)
@@ -1214,7 +1259,7 @@ def _member_permission_initial_detail(member: dict, username: str, role: str = "
     ]
     labels = _permission_card_labels(_member_permission_card_set(member))
     if labels:
-        parts.append("Permissions granted: {}".format(", ".join(labels)))
+        parts.append("Permissions: {}".format(", ".join(labels)))
     return " | ".join(parts)
 
 
@@ -1225,13 +1270,13 @@ def _member_permission_change_detail(before_member: dict, after_member: dict, us
     disabled = before_cards - after_cards
     if not enabled and not disabled:
         return ""
-    parts = ["Profile updated for {}".format(username or "--")]
+    parts = ["Permissions updated for {}".format(username or "--")]
     enabled_labels = _permission_card_labels(enabled)
     disabled_labels = _permission_card_labels(disabled)
     if enabled_labels:
-        parts.append("Permissions granted: {}".format(", ".join(enabled_labels)))
+        parts.append("Enabled: {}".format(", ".join(enabled_labels)))
     if disabled_labels:
-        parts.append("Permissions revoked: {}".format(", ".join(disabled_labels)))
+        parts.append("Disabled: {}".format(", ".join(disabled_labels)))
     return " | ".join(parts)
 
 
@@ -1452,34 +1497,25 @@ def _require_user_manage_or_self(member_id: int):
 
 
 def _self_profile_payload_from_request(existing: dict, payload: dict) -> dict:
-    """Self-service profile: name, optional password, and permission cards. User ID/role locked.
+    """Self-service profile without profile-admin: only display name may change here.
 
-    Password changes should normally use POST /api/data/auth/change-password (current + new),
-    but direct PUT with a new password is still honored for parity with other self-edit flows.
+    Password changes must use POST /api/data/auth/change-password (current + new).
+    Profile-admin self-edits use the full member payload (not this helper).
     """
     out = dict(existing)
-    out["username"] = existing.get("username")
-    out["role"] = existing.get("role")
-    if "status" in existing:
-        out["status"] = existing.get("status")
-    if "failedAttempts" in existing:
-        out["failedAttempts"] = existing.get("failedAttempts")
     if "name" in payload:
         name = str(payload.get("name") or "").strip()
         if name:
             out["name"] = name
-    new_pwd = payload.get("password")
-    if new_pwd is not None and str(new_pwd).strip():
-        pwd_err = _password_strength_error(str(new_pwd))
-        if pwd_err:
-            raise ValueError(pwd_err)
-        out["password"] = str(new_pwd)
-    if "featureOverrides" in payload and isinstance(payload.get("featureOverrides"), dict):
-        allow = payload.get("featureOverrides", {}).get("allow") or []
-        if not isinstance(allow, list):
-            allow = []
-        out["featureOverrides"] = {"allow": [str(k) for k in allow if k], "deny": []}
+    if payload.get("password") is not None and str(payload.get("password") or "").strip():
+        raise ValueError("Use Change Password (current password required) to update your password.")
     return out
+
+
+def _session_can_manage_profiles() -> bool:
+    if _effective_request_role() == "factory":
+        return True
+    return _session_has_internal("user-manage")
 
 
 @app.route("/api/data/auth/change-password", methods=["POST"])
@@ -2229,6 +2265,13 @@ def create_report():
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
+        # Server-side clear so a failed/late client DELETE cannot leave a checkpoint
+        # that resurrects as a duplicate power-interruption report on restart.
+        if (enriched.get("type") or "").strip().lower() in ("test", "validation"):
+            try:
+                data_service.clear_test_run_data()
+            except Exception:
+                app.logger.exception("Failed to clear test-run checkpoint after saving report %s", report_id)
         approval_st = str(enriched.get("reportApprovalStatus") or "").strip().lower()
         if approval_st == "pending":
             _remove_report_pdf_file(report_id)
@@ -2323,6 +2366,9 @@ def approve_report(report_id):
         # Preserve original username casing for display; comparisons use verified_username (lower).
         report["approvedByUsername"] = verified_username_raw or verified_username
         report["approvedAt"] = _utc_now_iso()
+        report.pop("approvalDeferred", None)
+        report.pop("approvalDeferredAt", None)
+        report.pop("approvalDeferredBy", None)
         td = report.get("testData")
         if isinstance(td, dict):
             results = td.get("stepResults")
@@ -2368,6 +2414,37 @@ def approve_report(report_id):
         return jsonify({"ok": True, "report": report, "preview": report_service.get_report_preview_data(report)}), 200
     except Exception as e:
         app.logger.exception("Error approving report")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/api/data/reports/<int:report_id>/defer-approval", methods=["POST"])
+def defer_report_approval(report_id):
+    """Mark a pending report as Approve later — stay in Unapproved until opened and approved."""
+    try:
+        gate = _require_auth()
+        if gate:
+            return gate
+        report = data_service.get_report(report_id)
+        if not report:
+            return jsonify({"ok": False, "error": "Report not found"}), 404
+        rtype = (report.get("type") or "").strip().lower()
+        if rtype not in ("test", "validation"):
+            return jsonify({"ok": False, "error": "Only test/validation reports can defer approval"}), 400
+        st = (report.get("reportApprovalStatus") or "").strip().lower()
+        if st != "pending":
+            return jsonify({"ok": False, "error": "Only pending reports can defer approval"}), 400
+        cur = data_service.get_current_user() or {}
+        report["approvalDeferred"] = True
+        report["approvalDeferredAt"] = _utc_now_iso()
+        report["approvalDeferredBy"] = str(cur.get("username") or cur.get("name") or "").strip() or "--"
+        data_service.save_report(report)
+        try:
+            data_service.clear_test_run_data()
+        except Exception:
+            app.logger.exception("Failed to clear checkpoint after deferring report %s", report_id)
+        return jsonify({"ok": True, "report": report, "preview": report_service.get_report_preview_data(report)}), 200
+    except Exception as e:
+        app.logger.exception("Error deferring report approval")
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
@@ -2573,15 +2650,18 @@ def update_member(member_id):
         if not before_member:
             return jsonify({"error": "Member not found"}), 404
         is_self = _is_self_member(member_id)
-        if is_self:
+        can_manage = _session_can_manage_profiles()
+        # Self without profile-admin: name-only. Profile-admin (incl. self) may edit fully.
+        if is_self and not can_manage:
             try:
                 member_data = _self_profile_payload_from_request(before_member, member_data)
             except ValueError as e:
                 return jsonify({"error": str(e)}), 400
-        elif _payload_has_protected_feature_overrides(member_data):
-            return jsonify({"error": "Protected features cannot be overridden."}), 400
-        if not is_self and data_service.has_non_empty_feature_overrides(member_data) and not _can_assign_feature_overrides():
-            return jsonify({"error": "Forbidden. You do not have permission to assign permission cards."}), 403
+        else:
+            if _payload_has_protected_feature_overrides(member_data):
+                return jsonify({"error": "Protected features cannot be overridden."}), 400
+            if "featureOverrides" in member_data and not _can_assign_feature_overrides():
+                return jsonify({"error": "Forbidden. You do not have permission to assign permission cards."}), 403
         member_data["id"] = member_id
         cur = data_service.get_current_user() or {}
         acting_id = cur.get("id")
@@ -2590,28 +2670,48 @@ def update_member(member_id):
         password_changed = "password" in member_data and new_password not in ("", old_password)
         data_service.save_member(member_data, acting_user_id=acting_id)
         updated = data_service.get_member(member_id) or dict(member_data)
+        # Apply profile/permission/password changes to the live session immediately.
+        try:
+            cur_id = None
+            try:
+                cur_id = int(cur.get("id")) if cur.get("id") is not None else None
+            except (TypeError, ValueError):
+                cur_id = None
+            if is_self or (cur_id is not None and cur_id == int(member_id)):
+                session_user = dict(cur)
+                session_user["id"] = updated.get("id", cur.get("id"))
+                session_user["name"] = updated.get("name", cur.get("name"))
+                session_user["username"] = updated.get("username", cur.get("username"))
+                session_user["role"] = updated.get("role", cur.get("role"))
+                session_user["featureOverrides"] = updated.get("featureOverrides")
+                session_user["permissionsVersion"] = updated.get("permissionsVersion")
+                data_service.save_current_user(session_user)
+            else:
+                data_service.refresh_current_user_from_member()
+        except Exception:
+            app.logger.exception("Failed to refresh session after member update %s", member_id)
         sig = {
             "mode": "session",
             "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
             "role": (cur.get("role") or "").strip() or "--",
         }
         uname = updated.get("username") or updated.get("name") or ""
+        if password_changed:
+            _audit_event(
+                action="Password changed",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details="Password changed for user: {}".format(uname),
+                target_user=uname,
+                signature=sig,
+            )
         before_status = str((before_member or {}).get("status") or "active").strip().lower()
         after_status = str((updated or {}).get("status") or "active").strip().lower()
         actor_name = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
         # Status flips via PUT must still emit explicit disable/enable audit rows.
         if before_status != "disabled" and after_status == "disabled":
-            if password_changed:
-                _audit_event(
-                    action="Password changed",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details="Password changed for user: {}".format(uname),
-                    target_user=uname,
-                    signature=sig,
-                )
             _audit_event(
                 action="User disable",
                 outcome="success",
@@ -2625,18 +2725,9 @@ def update_member(member_id):
                 signature=sig,
                 extra={"disabledBy": actor_name, "disabledUser": uname or "--", "mode": "profile_update"},
             )
+            permission_detail = ""
+            profile_detail = ""
         elif before_status == "disabled" and after_status == "active":
-            if password_changed:
-                _audit_event(
-                    action="Password changed",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details="Password changed for user: {}".format(uname),
-                    target_user=uname,
-                    signature=sig,
-                )
             _audit_event(
                 action="User enable",
                 outcome="success",
@@ -2650,42 +2741,27 @@ def update_member(member_id):
                 signature=sig,
                 extra={"enabledBy": actor_name, "enabledUser": uname or "--", "mode": "profile_update"},
             )
+            permission_detail = ""
+            profile_detail = ""
         else:
             permission_detail = _member_permission_change_detail(before_member, updated, uname)
             profile_detail = _member_profile_change_detail(before_member, updated, uname)
-            profile_or_perms_changed = bool(permission_detail or profile_detail)
-            if password_changed and not profile_or_perms_changed:
-                _audit_event(
-                    action="Password changed",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details="Password changed for user: {}".format(uname),
-                    target_user=uname,
-                    signature=sig,
-                )
-            elif profile_or_perms_changed:
-                parts = []
-                if profile_detail:
-                    parts.append(profile_detail)
-                if permission_detail:
-                    parts.append(permission_detail)
-                if password_changed:
-                    parts.append("Password also changed")
-                update_details = " | ".join(parts) if parts else "Profile updated for {}".format(uname or "--")
-                _audit_event(
-                    action="Profile updated",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details=update_details,
-                    target_user=uname,
-                    before=data_service.sanitize_member_for_client(before_member) if before_member else None,
-                    after=data_service.sanitize_member_for_client(updated) or updated,
-                    signature=sig,
-                )
+        update_details = permission_detail or profile_detail
+        if not update_details and not password_changed:
+            update_details = "Profile updated for {}".format(uname or "--")
+        if update_details:
+            _audit_event(
+                action="User update",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details=update_details,
+                target_user=uname,
+                before=data_service.sanitize_member_for_client(before_member) if before_member else None,
+                after=data_service.sanitize_member_for_client(updated) or updated,
+                signature=sig,
+            )
         safe = data_service.sanitize_member_for_client(updated) or dict(updated)
         return jsonify({"id": member_id, "member": safe}), 200
     except ValueError as e:
@@ -2804,59 +2880,6 @@ def unlock_member_route(member_id):
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error unlocking member")
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
-def reset_member_password_route(member_id):
-    """Admin unlock follow-up: set a new password without requiring the old one."""
-    if not (_session_has_internal("user-unlock") or _session_has_internal("user-manage")):
-        return jsonify({"error": "Forbidden. Password reset requires unlock or profile management permission."}), 403
-    try:
-        before_member = data_service.get_member(member_id)
-        if not before_member:
-            return jsonify({"error": "Member not found"}), 404
-        payload = request.get_json(force=True, silent=True) or {}
-        new_pwd = str(payload.get("password") or payload.get("newPassword") or "").strip()
-        confirm = str(payload.get("confirmPassword") or "").strip()
-        if not new_pwd:
-            return jsonify({"error": "New password is required."}), 400
-        if confirm and confirm != new_pwd:
-            return jsonify({"error": "Password and Confirm Password do not match."}), 400
-        pwd_err = _password_strength_error(new_pwd)
-        if pwd_err:
-            return jsonify({"error": pwd_err}), 400
-        update = dict(before_member)
-        update["id"] = member_id
-        update["password"] = new_pwd
-        update["mustChangePassword"] = False
-        update["failedAttempts"] = 0
-        update["status"] = "active"
-        cur = data_service.get_current_user() or {}
-        data_service.save_member(update, acting_user_id=cur.get("id"))
-        updated = data_service.get_member(member_id) or update
-        uname = updated.get("username") or updated.get("name") or ""
-        sig = {
-            "mode": "session",
-            "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
-            "role": (cur.get("role") or "").strip() or "--",
-        }
-        _audit_event(
-            action="Password reset",
-            outcome="success",
-            entity_type="member",
-            entity_id=member_id,
-            entity_name=uname,
-            details="Password reset for {} by {}".format(uname, sig.get("username") or "--"),
-            target_user=uname,
-            signature=sig,
-        )
-        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
-        return jsonify({"success": True, "member": safe}), 200
-    except ValueError as e:
-        return jsonify({"error": str(e)}), 400
-    except Exception as e:
-        app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
 
 
@@ -3076,6 +3099,38 @@ def delete_user_group(group_id):
     except Exception as e:
         app.logger.exception("Error disabling user group")
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/user-groups/<int:group_id>/enable", methods=["POST"])
+def enable_user_group_route(group_id):
+    try:
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage user groups.")
+        if gate:
+            return gate
+        enabled = data_service.enable_user_group(group_id)
+        cur = data_service.get_current_user() or {}
+        _audit_event(
+            action="User group enabled",
+            outcome="success",
+            entity_type="user_group",
+            entity_id=group_id,
+            entity_name=(enabled or {}).get("name") or "",
+            details="User group enabled: {}".format((enabled or {}).get("name") or group_id),
+            signature={
+                "mode": "session",
+                "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+                "role": (cur.get("role") or "").strip() or "--",
+            },
+        )
+        return jsonify({"success": True, "group": enabled}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error enabling user group")
+        return jsonify({"error": str(e)}), 500
+
+
+
 
 
 # =================== DATA: FACTORY SETTINGS ==========================

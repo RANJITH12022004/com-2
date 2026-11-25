@@ -498,8 +498,9 @@ function goToPage(pageName) {
         'shape-selection': 'Test Setup',
         'quick-test': 'New Recipe',
         'manage-recipes': 'Manage Recipes',
-        'manage-user-groups': 'Manage User Groups',
-        'edit-user-group': 'User Group',
+        'manage-user-groups': 'Profile Powers',
+        'disabled-user-groups': 'Disabled Profile Powers',
+        'edit-user-group': 'Profile Power',
         'param-tolerance': 'Tolerance',
         'datetime': 'Date and Time',
         'user-profile': 'User Profile',
@@ -720,7 +721,7 @@ function goBack() {
         editingMemberId = null;
         if (typeof window !== 'undefined') window.editingMemberId = null;
         goToPage((typeof canEditMembers === 'function' && canEditMembers()) ? 'manage-members' : 'user-profile');
-    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-edit-user-group') {
+    } else if (pageId === 'page-manage-user-groups' || pageId === 'page-disabled-user-groups' || pageId === 'page-edit-user-group') {
         if (pageId === 'page-edit-user-group') goToPage('manage-user-groups');
         else goToPage('settings');
     } else {

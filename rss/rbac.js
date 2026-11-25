@@ -2,17 +2,21 @@
  * rbac.js - Role-Based Access Control for Friability Tester
  *
  * Non-Factory users (including Admin): capability is driven only by permission cards
- * stored in featureOverrides.allow. Role name does not grant feature access.
- * Factory / RLERLT: full access except factory-only routes handled separately.
+ * stored in featureOverrides.allow. Role name is a label only — it must not grant or
+ * block feature access. Factory / RLERLT: full access except factory-only routes.
  */
 
+/**
+ * Legacy role table kept for reference / old callers of getRestriction().
+ * Runtime access must NOT use this to override permission cards.
+ */
 var ROLE_RESTRICTIONS = {
   admin: {
     'factory-settings': 'no-access',
     'factory-reset': 'no-access',
   },
   supervisor: {
-    // user-manage is NOT view-only: Reviewer with perm_profile_admin must Edit Profile.
+    'user-manage': 'view-only',
     'user-add': 'no-access',
     'user-delete': 'no-access',
     'user-unlock': 'no-access',
@@ -159,6 +163,9 @@ var SCREEN_FEATURE_MAP = {
   'add-member': 'user-add',
   'locked-members': 'user-manage',
   'disabled-members': 'user-manage',
+  'manage-user-groups': 'user-manage',
+  'disabled-user-groups': 'user-manage',
+  'edit-user-group': 'user-manage',
   'disable-recipes': 'disable-recipes',
   export: 'export-usb',
   'member-biometric': 'profile',
@@ -168,6 +175,8 @@ var SCREEN_FEATURE_MAP = {
 var ACTION_FEATURE_MAP = {
   'add-member': 'user-add',
   'edit-member': 'user-manage',
+  'manage-user-groups': 'user-manage',
+  'edit-user-group': 'user-manage',
   'delete-member': 'user-delete',
   'unlock-member': 'user-unlock',
   'enable-member': 'user-enable',
@@ -319,15 +328,13 @@ function getEffectiveRestriction(roleOrUser, featureKey) {
     return 'full-access';
   }
 
+  // Permission cards are the sole grant/deny source for non-factory users.
+  // Role (User / Supervisor / Admin / QA) is display/assignment only — never a blocker.
   var expanded = getExpandedInternalKeysForUser(userObj);
   var hasFeature = expanded.indexOf(featureKey) !== -1 || expanded.some(function (k) {
     return (INTERNAL_PERMISSION_IMPLICATIONS[k] || []).indexOf(featureKey) !== -1;
   });
   if (!hasFeature) return 'no-access';
-
-  var roleCap = getRestriction(role, featureKey);
-  if (roleCap === 'no-access') return 'no-access';
-  if (roleCap === 'view-only') return 'view-only';
   return 'full-access';
 }
 

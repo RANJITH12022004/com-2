@@ -11,6 +11,7 @@ from desktop_api import auth_store
 from desktop_api import rbac_compat
 from desktop_api.desktop_helpers import (
     audit_event,
+    audit_member_permissions_if_changed,
     can_assign_feature_overrides,
     display_role_label,
     password_strength_error,
@@ -35,9 +36,47 @@ def register_members_routes(bp, kiosk):
     @bp.route("/members", methods=["POST"])
     @auth_store.require_internal("user-add")
     def desktop_members_create(user):
-        return jsonify({
-            "error": "Profile creation is not allowed from the desktop client. Create users on the machine kiosk."
-        }), 403
+        try:
+            member_data = request.get_json(force=True, silent=True) or {}
+            if payload_has_protected_feature_overrides(member_data):
+                return jsonify({"error": "Protected features cannot be overridden."}), 400
+            if data_service.has_non_empty_feature_overrides(member_data) and not can_assign_feature_overrides(user):
+                return jsonify({"error": "Forbidden. Only Factory/Admin can assign feature overrides."}), 403
+            pwd = str(member_data.get("password") or "").strip()
+            if not pwd:
+                return jsonify({"error": "Password is required when adding a user."}), 400
+            pwd_err = password_strength_error(pwd)
+            if pwd_err:
+                return jsonify({"error": pwd_err}), 400
+            member_data["password"] = pwd
+            member_id = data_service.save_member(member_data)
+            prepare_desktop_created_member(member_id, pwd)
+            created = data_service.get_member(member_id) or dict(member_data)
+            sig = auth_store.desktop_signature(user)
+            uname = created.get("username") or created.get("name") or ""
+            urole = created.get("role") or ""
+            audit_event(
+                kiosk,
+                user,
+                action="Added new user",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details="Added new user: {} ({})".format(
+                    uname, display_role_label(urole) if urole else "—"
+                ),
+                target_user=uname,
+                after=data_service.sanitize_member_for_client(created) or created,
+                signature=sig,
+            )
+            audit_member_permissions_if_changed(kiosk, user, None, created, member_id=member_id)
+            safe = data_service.sanitize_member_for_client(created) or dict(created)
+            return jsonify({"id": member_id, "member": safe}), 201
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
 
     @bp.route("/members/<int:member_id>", methods=["GET"])
     @auth_store.require_auth
@@ -84,24 +123,12 @@ def register_members_routes(bp, kiosk):
                 return jsonify({"error": "Forbidden. Only Factory/Admin can assign feature overrides."}), 403
             member_data["id"] = member_id
             acting_id = user.get("id")
-            old_password = str((before_member or {}).get("password") or "")
-            new_password = str(member_data.get("password") or "")
-            password_changed = "password" in member_data and new_password not in ("", old_password)
+            password_changed = "password" in member_data and member_data.get("password") not in (None, "")
             data_service.save_member(member_data, acting_user_id=acting_id)
             updated = data_service.get_member(member_id) or dict(member_data)
             sig = auth_store.desktop_signature(user)
             uname = updated.get("username") or updated.get("name") or ""
-            perm_payload = rbac_compat.build_permission_change_audit(
-                before_member,
-                updated,
-                target_username=uname,
-            )
-            name_before = str((before_member or {}).get("name") or "").strip()
-            name_after = str((updated or {}).get("name") or "").strip()
-            role_before = str((before_member or {}).get("role") or "").strip()
-            role_after = str((updated or {}).get("role") or "").strip()
-            profile_changed = (name_before != name_after) or (role_before != role_after) or bool(perm_payload)
-            if password_changed and not profile_changed:
+            if password_changed:
                 audit_event(
                     kiosk,
                     user,
@@ -114,35 +141,23 @@ def register_members_routes(bp, kiosk):
                     target_user=uname,
                     signature=sig,
                 )
-            elif profile_changed or password_changed:
-                parts = ["Profile edited for {}".format(uname or "--")]
-                if name_before != name_after:
-                    parts.append("Full name: {} -> {}".format(name_before or "--", name_after or "--"))
-                if role_before != role_after:
-                    parts.append(
-                        "Role: {} -> {}".format(
-                            display_role_label(role_before),
-                            display_role_label(role_after),
-                        )
-                    )
-                if perm_payload and perm_payload.get("details"):
-                    parts.append(str(perm_payload.get("details")))
-                if password_changed:
-                    parts.append("Password changed")
-                audit_event(
-                    kiosk,
-                    user,
-                    action="Profile edited",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details=" | ".join(parts),
-                    target_user=uname,
-                    before=data_service.sanitize_member_for_client(before_member) if before_member else None,
-                    after=data_service.sanitize_member_for_client(updated) or updated,
-                    signature=sig,
-                )
+            audit_member_permissions_if_changed(
+                kiosk, user, before_member, updated, member_id=member_id
+            )
+            audit_event(
+                kiosk,
+                user,
+                action="User update",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details="Member updated",
+                target_user=uname,
+                before=data_service.sanitize_member_for_client(before_member) if before_member else None,
+                after=data_service.sanitize_member_for_client(updated) or updated,
+                signature=sig,
+            )
             safe = data_service.sanitize_member_for_client(updated) or dict(updated)
             return jsonify({"id": member_id, "member": safe}), 200
         except ValueError as e:

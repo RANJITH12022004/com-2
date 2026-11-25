@@ -368,10 +368,23 @@ function saveNewMember() {
     var username = userIdEl && userIdEl.value ? userIdEl.value.trim() : '';
     var password = pwdEl && pwdEl.value ? pwdEl.value : '';
     var confirmPassword = confirmPwdEl && confirmPwdEl.value ? confirmPwdEl.value : '';
-    var role = roleHidden && roleHidden.value ? roleHidden.value : 'User';
+    var role = roleHidden && roleHidden.value ? roleHidden.value : '';
+    var groupSel = document.getElementById('add-member-user-group');
+    if (!groupSel || !groupSel.value) {
+        showModalCompat('Select a profile power before saving.', 'Add Member');
+        return;
+    }
+    if (!role) {
+        var g = (_userGroupsCache || []).find(function (x) { return String(x.id) === String(groupSel.value); });
+        role = g && g.name ? g.name : '';
+    }
 
     if (!fullName || !username || !password || !confirmPassword) {
         showModalCompat('Please fill all fields.', 'Add Member');
+        return;
+    }
+    if (!role) {
+        showModalCompat('Select a profile power before saving.', 'Add Member');
         return;
     }
     if (username.toUpperCase() === FACTORY_USERNAME) {
@@ -554,7 +567,9 @@ function _refreshAddMemberPermissionsPanelVisibility() {
     }
 }
 
-function renderAddMemberPermissionCards() {
+function renderAddMemberPermissionCards(opts) {
+    opts = opts || {};
+    var locked = !!opts.locked;
     var grid = document.getElementById('permission-cards-grid');
     if (!grid) return;
     grid.innerHTML = '';
@@ -575,7 +590,14 @@ function renderAddMemberPermissionCards() {
         card.innerHTML =
             '<div class="permission-card-title">' + feature.label + '</div>' +
             '<div class="permission-card-desc">' + (feature.description || '') + '</div>';
-        card.addEventListener('click', function () { togglePermissionCardAllow(key); });
+        if (locked) {
+            card.classList.add('is-locked');
+            card.style.pointerEvents = 'none';
+            card.style.opacity = selected ? '1' : '0.45';
+            card.setAttribute('title', selected ? 'Granted by profile power' : 'Not in selected profile power');
+        } else {
+            card.addEventListener('click', function () { togglePermissionCardAllow(key); });
+        }
         grid.appendChild(card);
     });
 }
@@ -616,8 +638,12 @@ function _clearAddMemberForm() {
         userIdEl.disabled = false;
         userIdEl.classList.remove('input-readonly');
     }
-    if (typeof selectRole === 'function') selectRole('User');
+    var roleHidden = _addMemberEl('selected-role');
+    if (roleHidden) roleHidden.value = '';
+    var gsel = document.getElementById('add-member-user-group');
+    if (gsel) gsel.value = '';
     _addMemberFeatureOverrides = { allow: [], deny: [] };
+    if (typeof renderAddMemberPermissionCards === 'function') renderAddMemberPermissionCards({ locked: true });
     _setAddMemberPageMode(false, false);
 }
 
@@ -780,26 +806,71 @@ function unlockMember(id) {
     });
 }
 
+
+var _pendingEnableMemberDraft = null;
+
+function discardPendingEnableMemberDraft() {
+    _pendingEnableMemberDraft = null;
+    window._pendingEnableMemberDraft = null;
+}
+
+function commitPendingEnableMemberDraft() {
+    var draft = _pendingEnableMemberDraft || window._pendingEnableMemberDraft;
+    if (!draft || draft.memberId == null) return Promise.resolve(null);
+    var id = draft.memberId;
+    return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function (data) {
+        discardPendingEnableMemberDraft();
+        return data;
+    });
+}
+
 function enableMember(id) {
     if (!id) return;
-    var actor = window.currentUser || null;
+    var show = (typeof showModalCompat === 'function') ? showModalCompat : (typeof showAppModal === 'function' ? showAppModal : function () {});
+    var confirmFn = (typeof showConfirmModalCompat === 'function') ? showConfirmModalCompat : (typeof showConfirmModal === 'function' ? showConfirmModal : null);
     if (typeof canPerformAction === 'function') {
-        var who = actor || (typeof getCurrentRole === 'function' ? getCurrentRole() : null);
+        var who = (window.currentUser || null) || (typeof getCurrentRole === 'function' ? getCurrentRole() : null);
         if (!canPerformAction(who, 'user-enable', 'change')) {
-            showModalCompat('You do not have permission to enable accounts.', 'Permission');
+            show('You do not have permission to enable accounts.', 'Permission');
             return;
         }
     }
-    showConfirmModalCompat('Enable this account?', 'Enable Account').then(function (ok) {
+    function proceed(ok) {
         if (!ok) return;
-        return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST', body: {} })
-            .then(function () {
-                loadMembersAndRender();
-                showModalCompat('Account enabled.', 'Enable');
+        var member = null;
+        var rows = Array.isArray(membersCache) ? membersCache : [];
+        for (var i = 0; i < rows.length; i++) {
+            if (rows[i] && Number(rows[i].id) === Number(id)) { member = rows[i]; break; }
+        }
+        var username = member ? String(member.username || member.name || '').trim() : '';
+        var name = member ? (member.name || username) : username;
+        var role = member ? (member.role || '') : '';
+        var bioOn = (typeof biometricEnabledSetting === 'undefined') ? true : !!biometricEnabledSetting;
+        if (!bioOn) {
+            return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST', body: {} }).then(function () {
+                if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+                show('Account enabled.', 'Enable');
+            }).catch(function (err) {
+                show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
-    }).catch(function (err) {
-        showModalCompat('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
-    });
+        }
+        _pendingEnableMemberDraft = { memberId: id, username: username, name: name, role: role };
+        window._pendingEnableMemberDraft = _pendingEnableMemberDraft;
+        window._biometricEnrollReturnPage = 'manage-members';
+        window._biometricEnrollSuccessTitle = 'Enable';
+        window._biometricEnrollSuccessMessage = 'Account enabled.';
+        if (typeof _addMemberLastSavedId !== 'undefined') _addMemberLastSavedId = id;
+        window._addMemberLastSavedId = id;
+        if (typeof _populateMemberBiometricSummary === 'function') {
+            _populateMemberBiometricSummary({ id: id, username: username, name: name, role: role });
+        }
+        goToPage('member-biometric');
+    }
+    if (confirmFn) {
+        confirmFn('Enable this account? You will Add or Skip biometric before the account becomes active.', 'Enable Account').then(proceed);
+    } else {
+        proceed(true);
+    }
 }
 
 function denyPermission(actionLabel) {
@@ -1456,23 +1527,29 @@ var _userGroupFeatureOverrides = { allow: [], deny: [] };
 function manageUserGroups() {
     if (typeof canEditMembers === 'function' && !canEditMembers() &&
         typeof sessionCanAssignFeatureOverrides === 'function' && !sessionCanAssignFeatureOverrides()) {
-        showModalCompat('You do not have permission to manage user groups.', 'Permission');
+        showModalCompat('You do not have permission to manage profile powers.', 'Permission');
         return;
     }
     goToPage('manage-user-groups');
-    displayUserGroupsList();
+    displayUserGroupsList({ status: 'active' });
 }
 
-function displayUserGroupsList() {
-    apiRequest(API_BASE + '/api/data/user-groups?status=active', { method: 'GET' })
+function displayUserGroupsList(opts) {
+    opts = opts || {};
+    var status = String(opts.status || 'active').toLowerCase();
+    if (status !== 'disabled') status = 'active';
+    var isDisabledView = status === 'disabled';
+    var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
+    apiRequest(API_BASE + '/api/data/user-groups?status=' + encodeURIComponent(status), { method: 'GET' })
         .then(function (data) {
-            _userGroupsCache = (data && data.groups && Array.isArray(data.groups)) ? data.groups : [];
-            var tbody = document.getElementById('user-groups-table-body');
-            var table = document.getElementById('user-groups-table');
-            var emptyEl = document.getElementById('user-groups-empty-state');
+            var groups = (data && data.groups && Array.isArray(data.groups)) ? data.groups : [];
+            if (!isDisabledView) _userGroupsCache = groups;
+            var tbody = document.getElementById(isDisabledView ? 'disabled-user-groups-table-body' : 'user-groups-table-body');
+            var table = document.getElementById(isDisabledView ? 'disabled-user-groups-table' : 'user-groups-table');
+            var emptyEl = document.getElementById(isDisabledView ? 'disabled-user-groups-empty-state' : 'user-groups-empty-state');
             if (!tbody) return;
             tbody.innerHTML = '';
-            if (!_userGroupsCache.length) {
+            if (!groups.length) {
                 if (table) table.style.display = 'none';
                 if (emptyEl) emptyEl.style.display = '';
                 return;
@@ -1482,23 +1559,39 @@ function displayUserGroupsList() {
             var catalog = (typeof getPermissionCardCatalog === 'function') ? getPermissionCardCatalog() : [];
             var labelMap = {};
             catalog.forEach(function (c) { labelMap[c.key] = c.label; });
-            _userGroupsCache.forEach(function (g) {
+            groups.forEach(function (g) {
                 var tr = document.createElement('tr');
                 var allow = (g.allow || []).map(function (k) { return labelMap[k] || k; }).join(', ');
+                var actions = isDisabledView
+                    ? ('<button class="btn-member-action btn-enable" onclick="enableUserGroup(' + (g.id || 0) + ')">Enable</button>')
+                    : ('<button class="btn-member-action btn-edit" onclick="openEditUserGroup(' + (g.id || 0) + ')">Edit</button>' +
+                       '<button class="btn-member-action btn-disable" onclick="disableUserGroup(' + (g.id || 0) + ')">Disable</button>');
                 tr.innerHTML =
                     '<td>' + (g.name || '') + '</td>' +
                     '<td>' + (allow || '—') + '</td>' +
-                    '<td class="member-actions-cell">' +
-                    '<button class="btn-member-action btn-edit" onclick="openEditUserGroup(' + (g.id || 0) + ')">Edit</button>' +
-                    '<button class="btn-member-action btn-disable" onclick="disableUserGroup(' + (g.id || 0) + ')">Disable</button>' +
-                    '</td>';
+                    '<td class="member-actions-cell">' + actions + '</td>';
                 tbody.appendChild(tr);
             });
         })
         .catch(function (err) {
-            showModalCompat('Failed to load user groups: ' + (err && err.message ? err.message : 'Unknown error'), 'User Groups');
+            show('Failed to load user groups: ' + (err && err.message ? err.message : 'Unknown error'), 'User Groups');
         });
 }
+
+function enableUserGroup(id) {
+    if (!id) return;
+    var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
+    (typeof showConfirmModal === "function" ? showConfirmModal : showConfirmModalCompat)('Enable this profile power group?', 'Enable Group').then(function (ok) {
+        if (!ok) return;
+        return apiRequest(API_BASE + '/api/data/user-groups/' + id + '/enable', { method: 'POST' }).then(function () {
+            show('Profile power enabled.', 'User Groups');
+            displayUserGroupsList({ status: 'disabled' });
+        });
+    }).catch(function (err) {
+        show('Failed to enable group: ' + (err && err.message ? err.message : 'Unknown error'), 'User Groups');
+    });
+}
+
 
 function startUserGroupCreation() {
     _editingUserGroupId = null;
@@ -1506,7 +1599,7 @@ function startUserGroupCreation() {
     var nameEl = document.getElementById('user-group-name');
     var titleEl = document.getElementById('user-group-page-title');
     if (nameEl) nameEl.value = '';
-    if (titleEl) titleEl.textContent = 'Create User Group';
+    if (titleEl) titleEl.textContent = 'Create Profile Power';
     renderUserGroupPermissionCards();
     goToPage('edit-user-group');
 }
@@ -1522,7 +1615,7 @@ function openEditUserGroup(id) {
             var nameEl = document.getElementById('user-group-name');
             var titleEl = document.getElementById('user-group-page-title');
             if (nameEl) nameEl.value = g.name || '';
-            if (titleEl) titleEl.textContent = 'Edit User Group';
+            if (titleEl) titleEl.textContent = 'Edit Profile Power';
             renderUserGroupPermissionCards();
             goToPage('edit-user-group');
         })
@@ -1582,7 +1675,7 @@ function saveUserGroupForm() {
     }
     req.then(function () {
         _editingUserGroupId = null;
-        showModalCompat('User group saved.', 'User Groups');
+        showModalCompat('Profile power saved.', 'Profile Powers');
         goToPage('manage-user-groups');
         displayUserGroupsList();
     }).catch(function (err) {
@@ -1592,10 +1685,10 @@ function saveUserGroupForm() {
 
 function disableUserGroup(id) {
     if (!id) return;
-    showConfirmModalCompat('Disable this user group?', 'Disable Group').then(function (ok) {
+    showConfirmModalCompat('Disable this profile power group?', 'Disable Group').then(function (ok) {
         if (!ok) return;
         return apiRequest(API_BASE + '/api/data/user-groups/' + id, { method: 'DELETE' }).then(function () {
-            showModalCompat('User group disabled.', 'User Groups');
+            showModalCompat('Profile power disabled.', 'Profile Powers');
             displayUserGroupsList();
         });
     }).catch(function (err) {
@@ -1610,7 +1703,7 @@ function _loadUserGroupsIntoMemberForm() {
         .then(function (data) {
             _userGroupsCache = (data && data.groups && Array.isArray(data.groups)) ? data.groups : [];
             var current = sel.value;
-            sel.innerHTML = '<option value="">— Select a group to auto-select permissions —</option>';
+            sel.innerHTML = '<option value="">— Select profile power —</option>';
             _userGroupsCache.forEach(function (g) {
                 var opt = document.createElement('option');
                 opt.value = String(g.id);
@@ -1624,12 +1717,28 @@ function _loadUserGroupsIntoMemberForm() {
 
 function applySelectedUserGroupToMemberForm() {
     var sel = document.getElementById('add-member-user-group');
-    if (!sel || !sel.value) return;
+    var panel = document.getElementById('add-member-permissions-panel');
+    if (!sel || !sel.value) {
+        if (typeof _addMemberFeatureOverrides !== 'undefined') {
+            _addMemberFeatureOverrides = { allow: [], deny: [] };
+        }
+        if (panel) {
+            panel.classList.add('is-hidden');
+            panel.setAttribute('aria-hidden', 'true');
+        }
+        if (typeof renderAddMemberPermissionCards === 'function') renderAddMemberPermissionCards({ locked: true });
+        var roleHidden = document.getElementById('selected-role');
+        if (roleHidden) roleHidden.value = '';
+        return;
+    }
     var g = (_userGroupsCache || []).find(function (x) { return String(x.id) === String(sel.value); });
     if (!g) return;
-    _addMemberFeatureOverrides = { allow: (g.allow || []).slice(), deny: [] };
-    if (typeof renderAddMemberPermissionCards === 'function') renderAddMemberPermissionCards();
-    var panel = document.getElementById('add-member-permissions-panel');
+    var roleHidden = document.getElementById('selected-role');
+    if (roleHidden) roleHidden.value = g.name || '';
+    if (typeof _addMemberFeatureOverrides !== 'undefined') {
+        _addMemberFeatureOverrides = { allow: (g.allow || []).slice(), deny: [] };
+    }
+    if (typeof renderAddMemberPermissionCards === 'function') renderAddMemberPermissionCards({ locked: true });
     if (panel) {
         panel.classList.remove('is-hidden');
         panel.setAttribute('aria-hidden', 'false');

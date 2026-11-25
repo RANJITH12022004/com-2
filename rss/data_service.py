@@ -753,89 +753,6 @@ def archive_disabled_recipe(
     return True
 
 
-def _load_user_groups_raw() -> list:
-    path = _get_storage_path("userGroups.json")
-    data = _load_json_file(path, default={"groups": []})
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        groups = data.get("groups")
-        return groups if isinstance(groups, list) else []
-    return []
-
-
-def _save_user_groups_raw(groups: list) -> None:
-    path = _get_storage_path("userGroups.json")
-    _save_json_file(path, {"groups": groups if isinstance(groups, list) else []})
-
-
-def list_user_groups(status: str = "active") -> list:
-    groups = _load_user_groups_raw()
-    want = str(status or "active").strip().lower()
-    out = []
-    for g in groups:
-        if not isinstance(g, dict):
-            continue
-        st = str(g.get("status") or "active").strip().lower()
-        if want == "all" or st == want:
-            out.append(g)
-    return out
-
-
-def save_user_group(group_data: Dict[str, Any]) -> int:
-    groups = _load_user_groups_raw()
-    name = str((group_data or {}).get("name") or "").strip()
-    if not name:
-        raise ValueError("Group name is required.")
-    allow = (group_data or {}).get("allow") or []
-    if not isinstance(allow, list) or not allow:
-        raise ValueError("Select at least one permission for the group.")
-    allow_clean = [str(k).strip() for k in allow if str(k).strip()]
-    group_id = (group_data or {}).get("id")
-    now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    if group_id is not None:
-        for i, g in enumerate(groups):
-            if int(g.get("id") or 0) == int(group_id):
-                updated = dict(g)
-                updated["name"] = name
-                updated["allow"] = allow_clean
-                updated["status"] = str(g.get("status") or "active")
-                updated["updatedAt"] = now
-                groups[i] = updated
-                _save_user_groups_raw(groups)
-                return int(group_id)
-        raise ValueError("Group not found")
-    next_id = 1
-    for g in groups:
-        try:
-            next_id = max(next_id, int(g.get("id") or 0) + 1)
-        except (TypeError, ValueError):
-            pass
-    groups.append({
-        "id": next_id,
-        "name": name,
-        "allow": allow_clean,
-        "status": "active",
-        "createdAt": now,
-        "updatedAt": now,
-    })
-    _save_user_groups_raw(groups)
-    return next_id
-
-
-def disable_user_group(group_id: int) -> Dict[str, Any]:
-    groups = _load_user_groups_raw()
-    for i, g in enumerate(groups):
-        if int(g.get("id") or 0) == int(group_id):
-            updated = dict(g)
-            updated["status"] = "disabled"
-            updated["updatedAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-            groups[i] = updated
-            _save_user_groups_raw(groups)
-            return updated
-    raise ValueError("Group not found")
-
-
 # =================== REPORT OPERATIONS ==========================
 
 
@@ -865,9 +782,20 @@ def report_visible_in_list(report: Dict[str, Any]) -> bool:
 def list_reports(filter_type="all", include_pending=False):
     """List reports, optionally filtered by type."""
     reports = _load_reports_raw()
+    if filter_type == "unapproved":
+        include_pending = True
     if not include_pending:
         reports = [r for r in reports if report_visible_in_list(r)]
-    if filter_type and filter_type != "all":
+    if filter_type == "unapproved":
+        def _pending_approval_report(r):
+            if not isinstance(r, dict):
+                return False
+            st = str(r.get("reportApprovalStatus") or "").strip().lower()
+            rt = str(r.get("type") or "").strip().lower()
+            return st == "pending" and rt in ("test", "validation", "calibration")
+
+        reports = [r for r in reports if _pending_approval_report(r)]
+    elif filter_type and filter_type != "all":
         reports = [r for r in reports if r.get("type") == filter_type]
 
     def sort_key(r):
@@ -1681,6 +1609,18 @@ def factory_reset() -> Dict[str, Any]:
             n_storage_files += 1
         except Exception:
             pass
+    
+    ug_path = _get_storage_path("userGroups.json")
+    try:
+        _save_json_file(ug_path, [])
+    except Exception:
+        pass
+    try:
+        ug_bak = ug_path.with_suffix(ug_path.suffix + ".bak")
+        if ug_bak.exists():
+            ug_bak.unlink()
+    except Exception:
+        pass
     return {
         "deleted": {
             "recipes": n_recipes,
@@ -1691,6 +1631,128 @@ def factory_reset() -> Dict[str, Any]:
             "archiveDir": archive_dir,
         }
     }
+
+
+
+def _load_user_groups_raw() -> list:
+    path = _get_storage_path("userGroups.json")
+    data = _load_json_file(path, default={"groups": []})
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        groups = data.get("groups")
+        return groups if isinstance(groups, list) else []
+    return []
+
+
+def _save_user_groups_raw(groups: list) -> None:
+    path = _get_storage_path("userGroups.json")
+    _save_json_file(path, {"groups": groups if isinstance(groups, list) else []})
+
+
+def list_user_groups(status: str = "active") -> list:
+    groups = _load_user_groups_raw()
+    want = str(status or "active").strip().lower()
+    out = []
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        st = str(g.get("status") or "active").strip().lower()
+        if want == "all" or st == want:
+            out.append(g)
+    return out
+
+
+def save_user_group(group_data: Dict[str, Any]) -> int:
+    groups = _load_user_groups_raw()
+    name = str((group_data or {}).get("name") or "").strip()
+    if not name:
+        raise ValueError("Group name is required.")
+    allow = (group_data or {}).get("allow") or []
+    if not isinstance(allow, list) or not allow:
+        raise ValueError("Select at least one permission for the group.")
+    allow_clean = [str(k).strip() for k in allow if str(k).strip()]
+    group_id = (group_data or {}).get("id")
+    now = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    if group_id is not None:
+        for i, g in enumerate(groups):
+            if int(g.get("id") or 0) == int(group_id):
+                updated = dict(g)
+                updated["name"] = name
+                updated["allow"] = allow_clean
+                updated["status"] = str(g.get("status") or "active")
+                updated["updatedAt"] = now
+                groups[i] = updated
+                _save_user_groups_raw(groups)
+                return int(group_id)
+        raise ValueError("Group not found")
+    if group_id is None:
+        active_count = 0
+        for g in groups:
+            if str(g.get("status") or "active").strip().lower() == "active":
+                active_count += 1
+        if active_count >= 10:
+            raise ValueError("Maximum of 10 profile power groups allowed.")
+    next_id = 1
+    for g in groups:
+        try:
+            next_id = max(next_id, int(g.get("id") or 0) + 1)
+        except (TypeError, ValueError):
+            pass
+    groups.append({
+        "id": next_id,
+        "name": name,
+        "allow": allow_clean,
+        "status": "active",
+        "createdAt": now,
+        "updatedAt": now,
+    })
+    _save_user_groups_raw(groups)
+    return next_id
+
+
+def disable_user_group(group_id: int) -> Dict[str, Any]:
+    groups = _load_user_groups_raw()
+    for i, g in enumerate(groups):
+        if int(g.get("id") or 0) == int(group_id):
+            updated = dict(g)
+            updated["status"] = "disabled"
+            updated["updatedAt"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+            groups[i] = updated
+            _save_user_groups_raw(groups)
+            return updated
+    raise ValueError("Group not found")
+
+
+def enable_user_group(group_id: int) -> Dict[str, Any]:
+    """Re-enable a disabled user group. Caps active groups at 10."""
+    groups = _load_user_groups_raw()
+    target = None
+    target_idx = None
+    active_count = 0
+    for i, g in enumerate(groups):
+        st = str(g.get("status") or "active").strip().lower()
+        if st == "active":
+            active_count += 1
+        if int(g.get("id") or 0) == int(group_id):
+            target = g
+            target_idx = i
+    if target is None:
+        raise ValueError("Group not found")
+    if str(target.get("status") or "active").strip().lower() == "active":
+        return dict(target)
+    if active_count >= 10:
+        raise ValueError("Maximum of 10 profile power groups allowed.")
+    updated = dict(target)
+    updated["status"] = "active"
+    updated["updatedAt"] = datetime.utcnow().isoformat() + "Z"
+    groups[target_idx] = updated
+    _save_user_groups_raw(groups)
+    return updated
+
+
+
+# =================== REPORT OPERATIONS ==========================
 
 
 # =================== FACTORY SETTINGS ==========================
@@ -1851,13 +1913,20 @@ def get_test_run_data() -> Dict[str, Any]:
 
 
 def clear_test_run_data() -> None:
-    """Remove in-progress test run checkpoint (after normal complete/abort save)."""
+    """Remove in-progress test run checkpoint (after normal complete/abort save).
+
+    Deletes both the live file and its .bak. Leaving .bak behind lets
+    _load_json_file / _repair_corrupt_storage_files resurrect a finished run and
+    create a duplicate power-interruption report on the next bridge restart.
+    """
     test_path = _get_storage_path("test_run.json")
-    if test_path.exists():
-        try:
-            test_path.unlink()
-        except Exception:
-            pass
+    bak_path = _backup_path(test_path)
+    for path in (test_path, bak_path):
+        if path.exists():
+            try:
+                path.unlink()
+            except Exception:
+                _logger.exception("Failed to remove test-run checkpoint file %s", path.name)
 
 
 # =================== REPORT EXPORT SCHEDULE (24h purge, Tap Density style) =======

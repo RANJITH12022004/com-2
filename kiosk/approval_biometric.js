@@ -1577,10 +1577,25 @@ function enrollMemberBiometric() {
         return _delayMs(900);
     }).then(function () {
         if (_biometricEnrollCancelled) return;
-        hideBiometricProgressOverlay();
-        _addMemberLastSavedId = null;
-        showAppModal('Fingerprint enrolled successfully.', 'Register Fingerprint');
-        goToPage('user-profile');
+        var commitP = Promise.resolve(null);
+        if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
+            commitP = commitPendingEnableMemberDraft();
+        } else if (typeof commitPendingNewMemberDraft === 'function' &&
+            (window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft))) {
+            commitP = commitPendingNewMemberDraft();
+        }
+        return commitP.then(function () {
+            hideBiometricProgressOverlay();
+            _addMemberLastSavedId = null;
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            var title = window._biometricEnrollSuccessTitle || 'Register Fingerprint';
+            var msg = window._biometricEnrollSuccessMessage || 'Fingerprint enrolled successfully.';
+            showAppModal(msg, title);
+            goToPage(window._biometricEnrollReturnPage || 'user-profile');
+            window._biometricEnrollReturnPage = null;
+            window._biometricEnrollSuccessTitle = null;
+            window._biometricEnrollSuccessMessage = null;
+        });
     }).catch(function (err) {
         if (_biometricEnrollCancelled) return;
         hideBiometricProgressOverlay();
@@ -1837,21 +1852,36 @@ function _populateMemberBiometricSummary(member) {
 }
 
 function skipMemberBiometricEnrollment() {
-    var commit = (typeof commitPendingNewMemberDraft === 'function')
-        ? commitPendingNewMemberDraft()
-        : Promise.resolve(null);
+    var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
+    var isEnable = !!(window._pendingEnableMemberDraft);
+    var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
+    var commit = Promise.resolve(null);
+    if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
+        commit = commitPendingEnableMemberDraft();
+    } else if (typeof commitPendingNewMemberDraft === 'function') {
+        commit = commitPendingNewMemberDraft();
+    }
     commit.then(function () {
         window._addMemberLastSavedId = null;
+        window._biometricEnrollReturnPage = null;
+        window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        showAppModal('Member saved successfully.', 'Add Member');
-        goToPage('user-profile');
+        var title = isEnable ? 'Enable' : 'Add Member';
+        var msg = isEnable ? 'Account enabled.' : 'Member saved successfully.';
+        show(msg, title);
+        goToPage(returnPage);
     }).catch(function (err) {
-        showAppModal('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+        show('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
     });
 }
 
 function backToMemberAfterBiometric() {
+    var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
+    var wasEnable = !!(window._pendingEnableMemberDraft);
+    if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
     if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
     window._addMemberLastSavedId = null;
-    goToPage('user-profile');
+    window._biometricEnrollReturnPage = null;
+    window._biometricReturnPage = null;
+    goToPage(wasEnable ? 'disabled-members' : returnPage);
 }

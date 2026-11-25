@@ -321,18 +321,12 @@ def create_blueprint(kiosk):
             purpose = "download"
         uname = user.get("username") or user.get("name") or "--"
         role = user.get("role") or "--"
-        if purpose == "view":
-            action = "Report previewed"
-            details = "Previewed via desktop client | report-{}.pdf | by {} ({})".format(report_id, uname, role)
-        else:
-            action = "Report downloaded"
-            details = "Downloaded via desktop client ({}) | report-{}.pdf | by {} ({})".format(
-                purpose, report_id, uname, role
-            )
         log_major(
             user,
-            action,
-            details,
+            "Reports exported",
+            "Exported 1 report via desktop client ({}) | report-{}.pdf | exported by {} ({})".format(
+                purpose, report_id, uname, role
+            ),
             entity_type="report",
             entity_id=report_id,
             entity_name="report-{}".format(report_id),
@@ -391,8 +385,8 @@ def create_blueprint(kiosk):
             role = user.get("role") or "--"
             log_major(
                 user,
-                "Report downloaded",
-                "Downloaded {} report{} via desktop client (ZIP) | by {} ({}){}".format(
+                "Reports exported",
+                "Exported {} report{} via desktop client (ZIP) | exported by {} ({}){}".format(
                     added,
                     "" if added == 1 else "s",
                     uname,
@@ -448,7 +442,7 @@ def create_blueprint(kiosk):
             role = user.get("role") or "--"
             log_major(
                 user,
-                "Audit trail downloaded",
+                "Audit trail exported",
                 kiosk._format_audit_export_detail(
                     filters,
                     entries,

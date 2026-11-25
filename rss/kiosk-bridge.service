@@ -1,0 +1,34 @@
+[Unit]
+Description=Sieve Shaker CFR kiosk API (Flask)
+After=network-online.target local-fs.target
+Wants=network-online.target
+# Prevent legacy bridge.service from racing for port 5000 after power cycles.
+Conflicts=bridge.service
+
+[Service]
+Type=simple
+User=rle
+Group=rle
+Environment=PYTHONUNBUFFERED=1
+Environment=APP_ROOT=/opt/kiosk
+Environment=INTERNAL_USB_PATH=/media/usb_internal
+Environment=STORAGE_DIR=/media/usb_internal/storage
+Environment=REPORTS_DIR=/media/usb_internal/reports
+Environment=AUDIT_DB_DIR=/media/usb_internal/db
+WorkingDirectory=/opt/kiosk
+
+# Free stale listeners on Flask port before bind (Harmless if nothing holds the port.)
+ExecStartPre=/usr/bin/env bash /opt/kiosk/scripts/kiosk_pre_start_port.sh
+ExecStartPre=/usr/bin/env bash /opt/kiosk/scripts/kiosk_wait_internal_usb.sh
+ExecStartPre=/usr/bin/env bash /opt/kiosk/scripts/kiosk_rtc_boot.sh
+
+ExecStart=/usr/bin/env bash /opt/kiosk/run_hardness_bridge.sh
+Restart=always
+RestartSec=3
+
+# Logs (rle-owned path; avoids permission issues with /var/log)
+StandardOutput=append:/home/rle/kiosk_bridge.log
+StandardError=append:/home/rle/kiosk_bridge.log
+
+[Install]
+WantedBy=multi-user.target

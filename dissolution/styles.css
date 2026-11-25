@@ -1212,12 +1212,12 @@ body {
 }
 
 .test-card {
-    border-radius: 22px;
-    padding: 32px;
+    border-radius: var(--radius-xl);
+    padding: var(--spacing-xl) var(--spacing-lg);
     text-align: center;
     transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
     border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    box-shadow: var(--shadow-md);
     position: relative;
     overflow: hidden;
     display: flex;
@@ -1225,9 +1225,7 @@ body {
     align-items: center;
     justify-content: center;
     color: white;
-    flex: 1 1 240px;
-    max-width: 280px;
-    min-width: 200px;
+    min-width: 0;
 }
 
 .test-card:nth-child(1) {
@@ -1279,18 +1277,18 @@ body {
 }
 
 .test-icon {
-    margin-bottom: 16px;
+    margin-bottom: var(--spacing-md);
     color: white;
     display: inline-flex;
-    padding: 16px;
+    padding: var(--spacing-md);
     background: rgba(255, 255, 255, 0.22);
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
 }
 
 .test-icon svg {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
 }
 
 .test-card h2 {
@@ -1323,15 +1321,13 @@ body {
 }
 
 #page-home .test-card {
-    padding: 32px;
-    max-width: 280px;
-    min-width: 200px;
+    min-height: 300px;
+    padding: 28px 20px;
 }
 
 #page-home .test-options.has-test-screen .test-card {
-    padding: 32px;
-    max-width: 280px;
-    min-width: 200px;
+    min-height: 280px;
+    padding: 22px 12px;
 }
 
 #page-home .test-icon {
@@ -1408,60 +1404,35 @@ body {
 }
 
 #page-validate .test-card {
-    min-height: 220px;
-    height: auto;
-    padding: 28px 26px;
-    gap: 14px;
-    max-width: none;
-    min-width: 0;
-    width: 100%;
-    box-sizing: border-box;
-}
-
-#page-validate .test-card:nth-child(1) {
-    background: linear-gradient(135deg, #eab308, #ca8a04);
-}
-
-#page-validate .test-card:nth-child(2) {
-    background: linear-gradient(135deg, #8b5cf6, #7c3aed);
-}
-
-#page-validate .test-card:nth-child(1):hover {
-    background: linear-gradient(135deg, #fbbf24, #eab308);
-}
-
-#page-validate .test-card:nth-child(2):hover {
-    background: linear-gradient(135deg, #a78bfa, #8b5cf6);
+    min-height: 300px;
+    padding: 36px 28px;
 }
 
 #page-validate .test-card h2 {
-    font-size: 20px;
-    font-weight: 600;
+    font-size: 28px;
+    font-weight: 800;
     letter-spacing: -0.2px;
     line-height: 1.2;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
 #page-validate .test-card p {
-    font-size: 14px;
-    font-weight: 500;
+    font-size: 17px;
+    font-weight: 600;
     line-height: 1.45;
-    color: rgba(255, 255, 255, 0.9);
+    color: rgba(255, 255, 255, 0.98);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 #page-validate .test-icon {
-    padding: 0;
-    margin-bottom: 6px;
-    width: 72px;
-    height: 72px;
-    align-items: center;
-    justify-content: center;
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 14px;
+    padding: 18px;
+    margin-bottom: 14px;
 }
 
 #page-validate .test-icon svg {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
+    stroke-width: 2.25;
 }
 
 .placeholder-page {
@@ -2116,21 +2087,21 @@ body {
 
 .settings-card {
     border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 18px;
-    padding: 24px 16px;
+    border-radius: var(--radius-lg);
+    padding: 14px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 12px;
+    gap: 8px;
     cursor: pointer;
     transition: transform var(--transition-smooth), box-shadow var(--transition-smooth);
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    min-height: 148px;
+    box-shadow: var(--shadow-md);
+    min-height: 0;
+    height: 100%;
     position: relative;
     overflow: hidden;
     color: white;
-    box-sizing: border-box;
 }
 
 .settings-card::before {
@@ -2152,23 +2123,23 @@ body {
 }
 
 .settings-icon {
-    width: 60px;
-    height: 60px;
-    flex: 0 0 60px;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(255, 255, 255, 0.15);
-    border-radius: 14px;
-    margin-bottom: 4px;
+    background: none;
+    border-radius: 0;
+    margin: 0;
     overflow: visible;
 }
 
 .settings-icon svg,
 .settings-icon img {
     color: #ffffff;
-    width: 36px;
-    height: 36px;
+    width: 48px;
+    height: 48px;
     object-fit: contain;
     border-radius: 0;
     display: block;
@@ -2217,11 +2188,11 @@ body {
 }
 
 .settings-ip-config {
-    background: linear-gradient(135deg, #0ea5e9, #0284c7);
+    background: linear-gradient(135deg, #0e7490, #155e75);
 }
 
 .settings-ip-config:hover {
-    background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+    background: linear-gradient(135deg, #06b6d4, #0e7490);
 }
 
 .settings-validation {
@@ -2241,11 +2212,11 @@ body {
 }
 
 .settings-reset {
-    background: linear-gradient(135deg, #f97316, #ea580c);
+    background: linear-gradient(135deg, #e11d48, #9f1239);
 }
 
 .settings-reset:hover {
-    background: linear-gradient(135deg, #fb923c, #f97316);
+    background: linear-gradient(135deg, #f43f5e, #e11d48);
 }
 
 .settings-grid-container .settings-factory,
@@ -2264,14 +2235,6 @@ body.factory-session .settings-grid-container .settings-reset {
 
 .settings-disable:hover {
     background: linear-gradient(135deg, #9ca3af, #4b5563);
-}
-
-.settings-user-groups {
-    background: linear-gradient(135deg, #14b8a6, #0d9488);
-}
-
-.settings-user-groups:hover {
-    background: linear-gradient(135deg, #2dd4bf, #14b8a6);
 }
 
 .settings-sysinfo {
@@ -3321,7 +3284,6 @@ body.factory-session .settings-grid-container .settings-reset {
     width: 100%;
     max-width: none;
     min-height: 220px;
-    height: auto;
     padding: 28px 26px;
     gap: 14px;
 }
@@ -5629,26 +5591,8 @@ body.keyboard-open #page-member-biometric.active {
 }
 
 #page-validate-type-select .test-card {
-    min-height: 200px;
-    min-width: 200px;
-    padding: 24px 20px;
-    border-radius: 18px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-    max-width: none;
-}
-
-#page-validate-type-select .test-card:nth-child(1),
-#page-validate-type-select .test-card:nth-child(2),
-#page-validate-type-select .test-card:nth-child(3),
-#page-validate-type-select .test-card:nth-child(4) {
-    background: linear-gradient(135deg, #0ea5e9, #0284c7);
-}
-
-#page-validate-type-select .test-card:nth-child(1):hover,
-#page-validate-type-select .test-card:nth-child(2):hover,
-#page-validate-type-select .test-card:nth-child(3):hover,
-#page-validate-type-select .test-card:nth-child(4):hover {
-    background: linear-gradient(135deg, #38bdf8, #0ea5e9);
+    min-height: 220px;
+    padding: 26px 18px;
 }
 
 #page-validate-type-select .test-icon {
@@ -11871,8 +11815,8 @@ body.keyboard-open {
 }
 
 #page-calibration-type-select .validation-type-settings-card {
-    min-height: 200px;
-    padding: 24px 20px;
+    min-height: 240px;
+    padding: 28px 22px;
 }
 
 #page-calibration-type-select .validation-type-settings-card h3 {
@@ -12010,4 +11954,20 @@ body.keyboard-open {
 }
 .quick-test-uart-panel summary {
     font-weight: 600;
+}
+
+.settings-user-groups {
+    background: linear-gradient(135deg, #6366f1, #4f46e5) !important;
+    color: #fff !important;
+}
+.settings-user-groups:hover {
+    background: linear-gradient(135deg, #818cf8, #6366f1) !important;
+}
+.settings-user-groups .settings-icon,
+.settings-user-groups .settings-icon svg,
+.settings-user-groups h3 {
+    color: #fff !important;
+}
+.permission-card.is-locked {
+    cursor: default;
 }
