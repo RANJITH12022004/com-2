@@ -7554,7 +7554,7 @@ async function updateFactorySettingsDisplays() {
         if (loginFooterInfo && loginFooterModelNo && loginFooterSerialNo) {
             loginFooterModelNo.textContent = modelNo || '--';
             loginFooterSerialNo.textContent = serialNo || '--';
-            loginFooterInfo.style.display = hasDeviceInfo ? '' : 'none';
+            loginFooterInfo.style.display = hasDeviceInfo ? 'block' : 'none';
         }
 
         console.log('[Factory Settings] Updated displays with settings:', factorySettings);
