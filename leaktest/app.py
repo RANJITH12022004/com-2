@@ -3465,7 +3465,7 @@ def mandatory_password_reset():
             entity_type="member",
             entity_id=member.get("id"),
             entity_name=member.get("username") or member.get("name") or "",
-            details="Mandatory first password change completed",
+            details="Mandatory password reset completed",
             target_user=member.get("username") or "",
         )
         return jsonify({"ok": True, "user": safe_user}), 200

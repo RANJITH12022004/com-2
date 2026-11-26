@@ -429,6 +429,13 @@ def _thermal_logo_raster_bytes() -> Optional[bytes]:
         return None
 
 
+def _strip_thermal_logo_marker(text: str) -> str:
+    return "\n".join(
+        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if str(ln).strip() != "[LOGO]"
+    )
+
+
 def _send_thermal_logo(ser, baud: int) -> bool:
     raster = _thermal_logo_raster_bytes()
     if not raster:
@@ -1520,7 +1527,8 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_text_to_thermal(ser, data.decode("utf-8", errors="replace"), baud)
+            _send_thermal_logo(ser, baud)
+            _send_text_to_thermal(ser, _strip_thermal_logo_marker(data.decode("utf-8", errors="replace")), baud)
             time.sleep(0.5)
             return {"success": True, "port": port}
         finally:
@@ -1706,7 +1714,8 @@ def print_recipe_thermal(recipe_data: Dict[str, Any], printer_port: Optional[str
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_text_to_thermal(ser, text, baud)
+            _send_thermal_logo(ser, baud)
+            _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
             time.sleep(0.5)
             return {"success": True, "port": port}
         finally:

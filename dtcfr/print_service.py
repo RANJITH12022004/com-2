@@ -73,12 +73,14 @@ A4_TEXT_WIDTH = 80
 THERMAL_POST_PRINT_FEED_LINES = 3
 # ESC/POS raster width for 58mm thermal (must be multiple of 8).
 THERMAL_RASTER_WIDTH = 384
-THERMAL_LOGO_PRINT_WIDTH = 384  # full RLE mark + RAISE LAB EQUIPMENT across slip
+THERMAL_LOGO_PRINT_WIDTH = 240  # centered Rise Lab logo on thermal slip
 _ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 _THERMAL_LOGO_CANDIDATES = (
+    _ASSETS_DIR / "rle_logo.png",
+    _ASSETS_DIR / "imiages" / "rle_logo.png",
     _ASSETS_DIR / "rle_favicon.png",
     _ASSETS_DIR / "favicon-32.png",
-    _ASSETS_DIR / "rle_logo.png",
+    _ASSETS_DIR / "apple-touch-icon.png",
 )
 
 _PRINTER_INIT_SEQ = b"\x1b\x40"
@@ -288,6 +290,13 @@ def _send_bytes_chunked_raw(ser, data: bytes, baud: int, chunk_size: int = 512) 
         ser.flush()
         if i + chunk_size < len(data):
             time.sleep(delay)
+
+
+def _strip_thermal_logo_marker(text: str) -> str:
+    return "\n".join(
+        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if str(ln).strip() != "[LOGO]"
+    )
 
 
 def _send_thermal_logo(ser, baud: int) -> bool:
@@ -2030,7 +2039,7 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, data.decode("utf-8", errors="replace"), baud)
+                _send_text_to_thermal(ser, _strip_thermal_logo_marker(data.decode("utf-8", errors="replace")), baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:
@@ -2090,7 +2099,7 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, text, baud)
+                _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:
@@ -2272,7 +2281,7 @@ def print_recipe_thermal(recipe_data: Dict[str, Any], printer_port: Optional[str
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, text, baud)
+                _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:

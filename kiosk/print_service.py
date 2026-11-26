@@ -248,6 +248,13 @@ def _thermal_logo_raster_bytes() -> Optional[bytes]:
         return None
 
 
+def _strip_thermal_logo_marker(text: str) -> str:
+    return "\n".join(
+        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if str(ln).strip() != "[LOGO]"
+    )
+
+
 def _send_thermal_logo(ser, baud: int) -> bool:
     raster = _thermal_logo_raster_bytes()
     if not raster:
