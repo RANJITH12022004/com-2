@@ -7,7 +7,7 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Dissolution Tester</title>
-    <link rel="stylesheet" href="styles.css?v=108">
+    <link rel="stylesheet" href="styles.css?v=109">
 </head>
 
 <body>
@@ -1135,7 +1135,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container" style="overflow-y: auto;">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> A Reviewer or Admin must complete Pass/Fail and sign below. You cannot leave, log out, or open Profile until the report is approved.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
                         <div class="report-preview-container report-print-template report-a4-preview" id="report-content">
                             <div class="report-a4-paper" aria-label="A4 report preview">
                                 <pre id="report-a4-pre" class="report-a4-pre">Loading report…</pre>
@@ -1198,6 +1198,7 @@
                                 <button class="btn-print" onclick="handlePrintReport()">Print A4</button>
                                 <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
                             </div>
+                            <button type="button" id="btn-report-approve-later" class="btn report-approve-later-btn" style="display: none;" onclick="deferReportApprovalLater()">Approve later</button>
                             <button class="btn-close" onclick="leaveReportPreviewIfAllowed()">Close</button>
                         </div>
                     </div>
@@ -3476,7 +3477,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report. You cannot leave or log out until approved. If power is interrupted during a completed test awaiting approval, the report will be saved as Aborted (power interruption). Operator aborts stay Aborted.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
                         <div class="report-preview-container report-print-template" id="report-content">
                             <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
                             <div id="report-legacy-preview">
@@ -4507,7 +4508,7 @@
     <script src="touch-scroll.js?v=1"></script>
     <script src="rbac.js?v=9"></script>
     <script src="disso_client.js?v=25"></script>
-    <script src="script.js?v=144"></script>
+    <script src="script.js?v=145"></script>
     <script src="validation_suite.js?v=2"></script>
 </body>
 

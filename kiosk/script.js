@@ -8198,3 +8198,87 @@ function submitExpiredPasswordReset() {
         }
       }).catch(function (e) { kioskAlert(e.message || 'Password reset failed'); });
 }
+
+
+var REPORT_APPROVAL_DEFER_SS_KEY = 'kioskReportApprovalDeferredIds';
+
+function loadDeferredReportApprovalIds() {
+    try {
+        var raw = sessionStorage.getItem(REPORT_APPROVAL_DEFER_SS_KEY);
+        if (!raw) return [];
+        var arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) return [];
+        return arr.map(function (id) { return String(id); });
+    } catch (e) {
+        return [];
+    }
+}
+
+function saveDeferredReportApprovalIds(ids) {
+    try {
+        sessionStorage.setItem(REPORT_APPROVAL_DEFER_SS_KEY, JSON.stringify(ids || []));
+    } catch (e) { /* ignore */ }
+}
+
+function isReportApprovalDeferred(reportId, preview) {
+    var p = preview || window._lastReportPreview || {};
+    if (p && (p.approvalDeferred === true || p.approvalDeferred === 1 || String(p.approvalDeferred || '').toLowerCase() === 'true')) {
+        return true;
+    }
+    if (reportId == null) return false;
+    return loadDeferredReportApprovalIds().indexOf(String(reportId)) >= 0;
+}
+
+function markReportApprovalDeferred(reportId) {
+    if (reportId == null) return;
+    var sid = String(reportId);
+    var ids = loadDeferredReportApprovalIds();
+    if (ids.indexOf(sid) < 0) ids.push(sid);
+    saveDeferredReportApprovalIds(ids);
+}
+
+function clearReportApprovalDeferred(reportId) {
+    if (reportId == null) return;
+    var sid = String(reportId);
+    saveDeferredReportApprovalIds(loadDeferredReportApprovalIds().filter(function (id) {
+        return id !== sid;
+    }));
+}
+
+function clearAllDeferredReportApprovals() {
+    try {
+        sessionStorage.removeItem(REPORT_APPROVAL_DEFER_SS_KEY);
+    } catch (e) { /* ignore */ }
+}
+
+function deferReportApprovalLater() {
+    var preview = window._lastReportPreview || {};
+    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : preview.id;
+    if (rid == null || !isReportPendingApproval(preview)) return;
+    if (typeof isReportPreviewNavigationLocked === 'function' && !isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
+    markReportApprovalDeferred(rid);
+    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
+    if (typeof stopReportApprovalPoll === 'function') stopReportApprovalPoll();
+    if (typeof logAuditEvent === 'function') {
+        logAuditEvent(
+            'Report approval deferred',
+            'User chose Approve later | report id ' + rid,
+            { entityType: 'report', entityId: rid }
+        );
+    }
+    preview.approvalDeferred = true;
+    window._lastReportPreview = preview;
+    if (typeof applyReportPreviewLockUi === 'function') applyReportPreviewLockUi(preview);
+    if (typeof clearTestRunCheckpoint === 'function') clearTestRunCheckpoint();
+    if (typeof clearHardnessTestRunCheckpoint === 'function') clearHardnessTestRunCheckpoint();
+    if (typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
+        apiRequest(API_BASE + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
+            .then(function (data) {
+                if (data && data.preview) window._lastReportPreview = data.preview;
+            })
+            .catch(function () { /* local defer still applied */ });
+    }
+    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
+    if (typeof _suppressTestRunNavGuardOnce !== 'undefined') _suppressTestRunNavGuardOnce = true;
+    if (typeof goToPage === 'function') goToPage('reports');
+}

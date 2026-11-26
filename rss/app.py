@@ -360,7 +360,7 @@ def _has_recoverable_test_run_checkpoint() -> bool:
     if not isinstance(cp, dict) or not cp:
         return False
     rtype = (cp.get("type") or "").strip().lower()
-    if rtype not in ("test", "validation"):
+    if rtype not in ("test", "validation", "calibration"):
         return False
     phase = str(cp.get("_checkpointPhase") or "").strip().lower()
     if phase in _RECOVERABLE_CHECKPOINT_PHASES:
@@ -813,7 +813,7 @@ def _abort_pending_reports_after_power_loss(session_username=None):
     aborted = 0
     for report in data_service.list_reports("all", include_pending=True) or []:
         rtype = (report.get("type") or "").strip().lower()
-        if rtype not in ("test", "validation"):
+        if rtype not in ("test", "validation", "calibration"):
             continue
         if (report.get("reportApprovalStatus") or "").strip().lower() != "pending":
             continue
@@ -854,7 +854,7 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
             data_service.clear_test_run_data()
             return 0
     rtype = (cp.get("type") or "").strip().lower()
-    if rtype not in ("test", "validation"):
+    if rtype not in ("test", "validation", "calibration"):
         data_service.clear_test_run_data()
         return 0
     td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
@@ -2227,7 +2227,7 @@ def put_test_run_checkpoint():
         if not body:
             return jsonify({"ok": False, "error": "Checkpoint body required"}), 400
         rtype = str(body.get("type") or "").strip().lower()
-        if rtype not in ("test", "validation"):
+        if rtype not in ("test", "validation", "calibration"):
             return jsonify({"ok": False, "error": "Checkpoint type must be test or validation"}), 400
         body["_checkpointSavedAt"] = _utc_now_iso()
         if not data_service.get_current_user():
@@ -2499,8 +2499,8 @@ def defer_report_approval(report_id):
         if not report:
             return jsonify({"ok": False, "error": "Report not found"}), 404
         rtype = (report.get("type") or "").strip().lower()
-        if rtype not in ("test", "validation"):
-            return jsonify({"ok": False, "error": "Only test/validation reports can defer approval"}), 400
+        if rtype not in ("test", "validation", "calibration"):
+            return jsonify({"ok": False, "error": "Only test/validation/calibration reports can defer approval"}), 400
         st = (report.get("reportApprovalStatus") or "").strip().lower()
         if st != "pending":
             return jsonify({"ok": False, "error": "Only pending reports can defer approval"}), 400
@@ -2541,7 +2541,7 @@ def abort_report(report_id):
             gate = _require_session_internal("reports-view", "Forbidden.")
         if gate:
             return gate
-        if rtype not in ("test", "validation"):
+        if rtype not in ("test", "validation", "calibration"):
             return jsonify({"ok": False, "error": "Report type cannot be aborted"}), 400
         st = (report.get("reportApprovalStatus") or "").strip().lower()
         if st != "pending":

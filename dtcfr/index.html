@@ -9,7 +9,7 @@
     <title>Tablet Disintegration Tester</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="/styles.css?v=71" id="app-main-css"
+    <link rel="stylesheet" href="/styles.css?v=72" id="app-main-css"
         onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=70&r='+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
 </head>
 
@@ -1176,7 +1176,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report. You cannot leave or log out until approved. If power is interrupted while a report awaits approval, the system auto-approves it with remarks “power interruption”.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
                         <div class="report-preview-container report-print-template" id="report-content">
                             <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
                             <div id="report-legacy-preview">
@@ -1383,6 +1383,7 @@
                                     Thermal</button>
                                 <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
                             </div>
+                            <button type="button" id="btn-report-approve-later" class="btn report-approve-later-btn" style="display: none;" onclick="deferReportApprovalLater()">Approve later</button>
                             <button class="btn-close" onclick="goToPage('reports')">Close</button>
                         </div>
                     </div>
@@ -3025,7 +3026,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report. You cannot leave or log out until approved. If power is interrupted during a completed test awaiting approval, the report will be saved as Aborted (power interruption). Operator aborts stay Aborted.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
                         <div class="report-preview-container report-print-template" id="report-content">
                             <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
                             <div id="report-legacy-preview">
@@ -4239,7 +4240,7 @@
     <script src="/keyboard.js?v=6"></script>
     <script src="/input-focus.js?v=2"></script>
     <script src="/rbac.js?v=12"></script>
-    <script src="/script.js?v=135"></script>
+    <script src="/script.js?v=136"></script>
     <script src="/dt_client.js?v=48"></script>
 </body>
 

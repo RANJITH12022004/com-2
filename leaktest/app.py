@@ -2445,7 +2445,7 @@ def abort_report(report_id):
             gate = _require_session_internal("reports-view", "Forbidden.")
         if gate:
             return gate
-        if rtype not in ("test", "validation"):
+        if rtype not in ("test", "validation", "calibration"):
             return jsonify({"ok": False, "error": "Report type cannot be aborted"}), 400
         st = (report.get("reportApprovalStatus") or "").strip().lower()
         if st != "pending":

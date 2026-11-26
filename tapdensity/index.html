@@ -7,7 +7,7 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Tap Density Apparatus</title>
-    <link rel="stylesheet" href="styles.css?v=22">
+    <link rel="stylesheet" href="styles.css?v=23">
 </head>
 
 <body>
@@ -942,7 +942,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> A Reviewer or Admin must complete Pass/Fail and sign below. You cannot leave, log out, or open Profile until the report is approved.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
                         <div class="report-a4-sheet" id="report-a4-sheet">
                             <pre id="report-a4-pre" class="report-a4-pre" aria-label="Report preview"></pre>
                         </div>
@@ -1011,6 +1011,7 @@
                                     Thermal</button>
                                 <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
                             </div>
+                            <button type="button" id="btn-report-approve-later" class="btn report-approve-later-btn" style="display: none;" onclick="deferReportApprovalLater()">Approve later</button>
                             <button class="btn-close" onclick="goToPage('reports')">Close</button>
                         </div>
                     </div>
@@ -2002,7 +2003,7 @@
 
     <script src="keyboard.js?v=2"></script>
     <script src="rbac.js?v=3"></script>
-    <script src="script.js?v=49"></script>
+    <script src="script.js?v=50"></script>
 </body>
 
 </html>
