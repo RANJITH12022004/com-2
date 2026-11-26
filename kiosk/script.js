@@ -8070,22 +8070,33 @@ function showProfilePasswordResetScreen(username) {
 
 function showAdminUnlockPasswordResetScreen(memberId, username) {
     window._adminUnlockMemberId = memberId;
-    window._passwordExpiredUsername = username || '';
-    window._mandatoryPasswordResetPending = false;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (titleEl) titleEl.textContent = 'Set New Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a new password for this profile (current password not required).';
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (titleEl) titleEl.textContent = 'Set Temporary Password';
+    if (subEl) subEl.textContent = 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
     if (oldWrap) oldWrap.style.display = 'none';
+    if (cancelBtn) {
+        cancelBtn.style.display = '';
+        cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
+    }
     if (typeof goToPage === 'function') goToPage('password-expired-reset');
     setTimeout(function () {
-        _preparePasswordResetFields(username, null);
+        var userEl = document.getElementById('expired-reset-username');
         var oldEl = document.getElementById('expired-reset-old-password');
+        var newEl = document.getElementById('expired-reset-new-password');
+        var confEl = document.getElementById('expired-reset-confirm-password');
+        if (userEl) userEl.value = username || '';
         if (oldEl) oldEl.value = '';
+        if (newEl) newEl.value = '';
+        if (confEl) confEl.value = '';
+        if (newEl && typeof newEl.focus === 'function') newEl.focus();
     }, 60);
 }
+
 
 function submitPasswordResetFromLoginPage() {
     if (typeof submitExpiredPasswordReset === 'function') return submitExpiredPasswordReset();
@@ -8139,7 +8150,7 @@ function submitExpiredPasswordReset() {
             if (res.ok) {
                 window._passwordResetScreenMode = '';
                 window._adminUnlockMemberId = null;
-                kioskAlert('Password set. The user can log in with the new password.');
+                kioskAlert('Temporary password set. The user must change it on next login.');
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
                 if (typeof goToPage === 'function') goToPage('manage-members');
             } else {
