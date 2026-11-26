@@ -3397,6 +3397,12 @@ function runBiometricVerifyWithRetry(opts) {
             );
             var body = { method: 'biometric', purpose: purpose };
             if (purpose === 'report' && reportType) body.reportType = reportType;
+            if (purpose === 'report') {
+                var ridBio = (typeof currentReportId !== 'undefined' && currentReportId != null)
+                    ? currentReportId
+                    : (opts.reportId != null ? opts.reportId : (window._reportApprovalGate && window._reportApprovalGate.reportId));
+                if (ridBio != null) body.reportId = ridBio;
+            }
             apiRequest(API_BASE + '/api/data/auth/approval-verify', {
                 method: 'POST',
                 body: body
@@ -7142,10 +7148,6 @@ function verifyReportApproverInline(method) {
         );
         return Promise.resolve(null);
     }
-    if (verifierIsReportOperator(window._lastReportPreview, username)) {
-        notifyOwnReportApprovalBlocked();
-        return Promise.resolve(null);
-    }
     return apiRequest(API_BASE + '/api/data/auth/approval-verify', {
         method: 'POST',
         body: {
@@ -7153,11 +7155,20 @@ function verifyReportApproverInline(method) {
         username: username,
         password: password,
             purpose: 'report',
-            reportType: reportType
+            reportType: reportType,
+            reportId: (typeof currentReportId !== 'undefined' && currentReportId != null)
+                ? currentReportId
+                : (window._reportApprovalGate && window._reportApprovalGate.reportId)
         }
     }).then(function (data) {
         if (!data || !data.ok || !data.token) {
-            setReportApproveVerifyError((data && data.error) ? String(data.error) : 'Verification failed.');
+            var verr = (data && data.error) ? String(data.error) : 'Verification failed.';
+            if (typeof isOwnReportApprovalError === 'function' && isOwnReportApprovalError(verr)) {
+                if (typeof notifyOwnReportApprovalBlocked === 'function') notifyOwnReportApprovalBlocked();
+                else setReportApproveVerifyError(verr);
+                return null;
+            }
+            setReportApproveVerifyError(verr);
             return null;
         }
         return String(data.token);

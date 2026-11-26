@@ -8788,16 +8788,6 @@ function verifyReportApproverInline(method) {
         setReportApproveVerifyError('Enter Reviewer or Admin User ID and password.');
         return Promise.resolve(null);
     }
-    if (typeof isCurrentUserReportOperator === 'function' && isCurrentUserReportOperator(window._lastReportPreview)) {
-        var opUser = typeof getReportOperatedByUsername === 'function'
-            ? getReportOperatedByUsername(window._lastReportPreview) : '';
-        var enteredNorm = typeof normalizeReportUsername === 'function'
-            ? normalizeReportUsername(username) : String(username).trim().toLowerCase();
-        if (opUser && enteredNorm && enteredNorm === opUser) {
-            setReportApproveVerifyError('You cannot approve your own report. A Reviewer or Admin must sign below.');
-            return Promise.resolve(null);
-        }
-    }
     var verifyBody = {
         method: 'credentials',
         username: username,
@@ -8811,7 +8801,13 @@ function verifyReportApproverInline(method) {
         body: verifyBody
     }).then(function (data) {
         if (!data || !data.ok || !data.token) {
-            setReportApproveVerifyError((data && data.error) ? String(data.error) : 'Verification failed.');
+            var verr = (data && data.error) ? String(data.error) : 'Verification failed.';
+            if (typeof isOwnReportApprovalError === 'function' && isOwnReportApprovalError(verr)) {
+                if (typeof notifyOwnReportApprovalBlocked === 'function') notifyOwnReportApprovalBlocked();
+                else setReportApproveVerifyError(verr);
+                return null;
+            }
+            setReportApproveVerifyError(verr);
             return null;
         }
         return String(data.token);

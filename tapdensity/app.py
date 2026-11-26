@@ -1271,6 +1271,8 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
                 "username": str(uname or "--"),
                 "role": _display_role_label(role),
             },
+            actor_user=uname,
+            actor_role=role,
             extra=payload_extra,
         )
     except Exception:
@@ -1278,6 +1280,64 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
             app.logger.exception("Failed to write self-approval rejection audit")
         except Exception:
             pass
+
+
+def _approval_verify_actor_fields(username, role=None, method="credentials"):
+    """Attribute approval-verify audits to the person who attempted verification."""
+    uname = str(username or "").strip() or "--"
+    role_s = str(role or "").strip() or "--"
+    return {
+        "target_user": uname,
+        "actor_user": uname,
+        "actor_role": role_s,
+        "signature": {
+            "mode": str(method or "credentials").strip() or "credentials",
+            "username": uname,
+            "role": role_s,
+        },
+    }
+
+
+def _report_id_from_approval_payload(payload):
+    payload = payload or {}
+    for key in ("reportId", "report_id", "id"):
+        raw = payload.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            rid = int(raw)
+            if rid > 0:
+                return rid
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def _approval_verify_self_approval_blocked(purpose, verifier, payload):
+    """If verifying report approval for the report operator, block before issuing a token."""
+    if str(purpose or "").strip().lower() != "report":
+        return None
+    rid = _report_id_from_approval_payload(payload)
+    if rid is None:
+        return None
+    report = data_service.get_report(rid)
+    if not report:
+        return None
+    verified_username = _norm_username((verifier or {}).get("username") or (verifier or {}).get("name"))
+    if not verified_username:
+        return None
+    op_keys = _report_operator_identity_keys(report)
+    if verified_username not in op_keys:
+        return None
+    _audit_self_approval_rejected(
+        "report",
+        verifier,
+        entity_type="report",
+        entity_id=rid,
+        entity_name="report id {}".format(rid),
+        extra={"stage": "approval-verify", "method": str((payload or {}).get("method") or "").strip().lower() or "credentials"},
+    )
+    return "Operator cannot approve their own report."
 
 
 def _format_user_group_powers_for_audit(group):
@@ -4182,13 +4242,17 @@ def approval_verify():
                 return jsonify({"ok": False, "error": "Username and password are required"}), 400
             verifier = data_service.authenticate_user(username, password)
             if not verifier:
+                _af = _approval_verify_actor_fields(username, method="credentials")
                 _audit_event(
                     action="Approval verification",
                     outcome="failed",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="Invalid credentials",
-                    target_user=username,
+                    details="{} tried to approve but credentials were invalid".format(username or "--"),
+                    target_user=_af["target_user"],
+                    signature=_af["signature"],
+                    actor_user=_af["actor_user"],
+                    actor_role=_af["actor_role"],
                     extra={"purpose": purpose, "attemptedUser": username, "method": "credentials"},
                 )
                 return jsonify({"ok": False, "error": "Invalid verifier username or password"}), 401
@@ -4228,8 +4292,11 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="Verifier account not active",
+                    details="{} tried to approve but account is not active".format(member.get("username") or "--"),
                     target_user=member.get("username") or "--",
+                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
+                    actor_user=member.get("username") or "--",
+                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
@@ -4239,8 +4306,11 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="Verifier biometric disabled",
+                    details="{} tried to approve but biometric is disabled".format(member.get("username") or "--"),
                     target_user=member.get("username") or "--",
+                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
+                    actor_user=member.get("username") or "--",
+                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Biometric login is disabled for this account"}), 403
@@ -4261,13 +4331,18 @@ def approval_verify():
         else:
             eligible = _approval_verifier_eligible_for_user_admin(verifier)
         if not eligible:
+            _vname = verifier.get("username") or username or "--"
+            _af = _approval_verify_actor_fields(_vname, verifier_role, method=method)
             _audit_event(
                 action="Approval verification",
                 outcome="denied",
                 entity_type="verification",
                 entity_name=purpose,
-                details="Verifier lacks required permission",
-                target_user=verifier.get("username") or username,
+                details="{} tried to approve but does not have approval permission".format(_vname),
+                target_user=_af["target_user"],
+                signature=_af["signature"],
+                actor_user=_af["actor_user"],
+                actor_role=_af["actor_role"],
                 extra={"purpose": purpose, "verifierRole": verifier_role, "method": method},
             )
             return jsonify({"ok": False, "error": "Verifier does not have permission for this approval"}), 403
@@ -4282,11 +4357,39 @@ def approval_verify():
                         outcome="denied",
                         entity_type="verification",
                         entity_name=purpose,
-                        details="Verifier account not active",
+                        details="{} tried to approve but account is not active".format(verifier.get("username") or username or "--"),
                         target_user=verifier.get("username") or username,
+                        signature={"mode": method, "username": verifier.get("username") or username or "--", "role": verifier_role},
+                        actor_user=verifier.get("username") or username,
+                        actor_role=verifier_role,
                         extra={"purpose": purpose, "method": method},
                     )
                     return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
+
+        self_err = _approval_verify_self_approval_blocked(purpose, verifier, payload)
+        if self_err:
+            return jsonify({"ok": False, "error": self_err}), 403
+
+        # Apply report approval before token/success audit so rejections are never
+        # preceded by a false "verification token issued" / report-saved trail.
+        inline_report = None
+        inline_pdf_ok = False
+        inline_approved = False
+        if purpose in ("report", "validation"):
+            raw_rid = payload.get("reportId")
+            if raw_rid is None:
+                raw_rid = payload.get("report_id")
+            pf = (payload.get("passFail") or payload.get("pass_fail") or "").strip().upper()
+            remarks = (payload.get("remarks") or "").strip()
+            if raw_rid not in (None, "") and pf in ("PASS", "FAIL"):
+                try:
+                    rid = int(raw_rid)
+                except (TypeError, ValueError):
+                    return jsonify({"ok": False, "error": "reportId must be an integer"}), 400
+                inline_report, err, code, inline_pdf_ok = _apply_pending_report_approval(rid, verifier, pf, remarks)
+                if err:
+                    return jsonify({"ok": False, "error": err}), code
+                inline_approved = True
 
         token, token_payload = _issue_approval_verify_token(verifier, purpose)
         vname = verifier.get("username") or username
@@ -4298,6 +4401,8 @@ def approval_verify():
             details="Verification token issued",
             target_user=vname,
             signature={"mode": method, "username": vname, "role": verifier_role},
+            actor_user=vname,
+            actor_role=verifier_role,
             extra={"purpose": purpose, "method": method},
         )
         payload_out = {
@@ -4310,25 +4415,10 @@ def approval_verify():
                 "role": token_payload.get("role"),
             },
         }
-        # Operator stays logged in. Verifier is not logged in. If a pending
-        # report id + PASS/FAIL is supplied, generate the approved report now.
-        if purpose in ("report", "validation"):
-            raw_rid = payload.get("reportId")
-            if raw_rid is None:
-                raw_rid = payload.get("report_id")
-            pf = (payload.get("passFail") or payload.get("pass_fail") or "").strip().upper()
-            remarks = (payload.get("remarks") or "").strip()
-            if raw_rid not in (None, "") and pf in ("PASS", "FAIL"):
-                try:
-                    rid = int(raw_rid)
-                except (TypeError, ValueError):
-                    return jsonify({"ok": False, "error": "reportId must be an integer"}), 400
-                report, err, code, pdf_ok = _apply_pending_report_approval(rid, verifier, pf, remarks)
-                if err:
-                    return jsonify({"ok": False, "error": err, "token": token}), code
-                payload_out["approved"] = True
-                payload_out["pdfGenerated"] = bool(pdf_ok)
-                payload_out["report"] = report
+        if inline_approved:
+            payload_out["approved"] = True
+            payload_out["pdfGenerated"] = bool(inline_pdf_ok)
+            payload_out["report"] = inline_report
         return jsonify(payload_out), 200
     except Exception as e:
         app.logger.exception("Error during approval verification")
