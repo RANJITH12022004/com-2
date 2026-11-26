@@ -5560,7 +5560,7 @@ function loadReports(filterType) {
     }
 
     if (bar) bar.style.display = 'none';
-    if (theadRow) theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Creation Time</th><th>Action</th>';
+    if (theadRow) theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Status</th><th>Creation Time</th><th>Action</th>';
     var filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
         ? filterType
         : 'all';
@@ -5568,7 +5568,7 @@ function loadReports(filterType) {
         var list = (data && data.reports) ? data.reports : [];
         if (!list.length) {
             var emptyRow = document.createElement('tr');
-            emptyRow.innerHTML = '<td colspan="4">No reports.</td>';
+            emptyRow.innerHTML = '<td colspan="5">No reports.</td>';
             tbody.appendChild(emptyRow);
         } else {
             list.forEach(function (r, i) {
@@ -5603,13 +5603,18 @@ function loadReports(filterType) {
                 } else if (created && created.length > 10) {
                     created = created.slice(0, 10) + ' ' + created.slice(11, 19);
                 }
-                row.innerHTML = '<td>' + (i + 1) + '</td><td>' + name + '</td><td>' + created + '</td><td><button class="reports-open-btn" onclick="openReportPreview(' + (r.id || 0) + ')">Open</button></td>';
+                var appr = String(r.reportApprovalStatus || '').trim().toLowerCase();
+                var statusLabel = 'Approved';
+                var statusClass = 'report-status-approved';
+                if (appr === 'pending') { statusLabel = 'Unapproved'; statusClass = 'report-status-pending'; }
+                else if (appr === 'aborted') { statusLabel = 'Aborted'; statusClass = 'report-status-aborted'; }
+                row.innerHTML = '<td>' + (i + 1) + '</td><td>' + name + '</td><td><span class="report-status-badge ' + statusClass + '">' + statusLabel + '</span></td><td>' + created + '</td><td><button class="reports-open-btn" onclick="openReportPreview(' + (r.id || 0) + ')">Open</button></td>';
                 tbody.appendChild(row);
             });
         }
     }).catch(function () {
         var emptyRow = document.createElement('tr');
-        emptyRow.innerHTML = '<td colspan="4">Unable to load reports.</td>';
+        emptyRow.innerHTML = '<td colspan="5">Unable to load reports.</td>';
         tbody.appendChild(emptyRow);
     });
 }
@@ -10972,14 +10977,14 @@ function renderValidationDetailsInPreview(preview) {
                 || (run.setDurationSec != null ? fmtTime(run.setDurationSec)
                     : (run.validationDurationSec != null ? fmtTime(run.validationDurationSec) : '--'));
             var actualTime = run.actualDurationSec != null ? fmtTime(run.actualDurationSec) : '--';
-            rows.push('<tr><th colspan="4" class="report-validation-usp-header">' + method + ' validation</th></tr>');
+            rows.push('<tr><th colspan="5" class="report-validation-usp-header">' + method + ' validation</th></tr>');
             rows.push('<tr><th>Date / Time</th><td colspan="3">' + dateStr + '</td></tr>');
             rows.push('<tr><th>Method</th><td>' + method + '</td><th>Status</th><td>' + status + '</td></tr>');
             rows.push('<tr><th>Set Vacuum (mmHg)</th><td>' + setVac + '</td><th>Actual Vacuum (mmHg)</th><td>' + actualVac + '</td></tr>');
             rows.push('<tr><th>Set Time</th><td>' + setTime + '</td><th>Actual Time</th><td>' + actualTime + '</td></tr>');
         });
     } else {
-        rows.push('<tr><td colspan="4">No validation data</td></tr>');
+        rows.push('<tr><td colspan="5">No validation data</td></tr>');
     }
     bodyEl.innerHTML = rows.join('');
 }
@@ -11001,7 +11006,7 @@ function renderCalibrationDetailsInPreview(preview) {
             ? reportStatusDisplayLabel(preview, td)
             : statusRaw);
     var rows = [
-        '<tr><th colspan="4" class="report-validation-usp-header">Vacuum pressure calibration</th></tr>',
+        '<tr><th colspan="5" class="report-validation-usp-header">Vacuum pressure calibration</th></tr>',
         '<tr><th>Date / Time</th><td colspan="3">' + dateStr + '</td></tr>',
         '<tr><th>Target Vacuum (mmHg)</th><td>' + setVac + '</td><th>Status</th><td>' + status + '</td></tr>',
         '<tr><th>External Gauge (mmHg)</th><td>' + gaugeVac + '</td><th>CALIBVALUE</th><td>' + gaugeVac + '</td></tr>'

@@ -2229,6 +2229,231 @@ function _summariseExportResult(result) {
  * TapDensity-parity USB report export:
  * approval page → pendrive pick → NDJSON stream with verify token.
  */
+
+/** USB export verify/retention dialogs (LeakTest confirm contract). */
+function showUsbExportVerifyModal(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+        var overlay = document.getElementById('app-modal-overlay');
+        var titleEl = document.getElementById('app-modal-title');
+        var msgEl = document.getElementById('app-modal-message');
+        var buttonsEl = document.getElementById('app-modal-buttons');
+        if (!overlay || !titleEl || !msgEl || !buttonsEl) {
+            resolve(window.confirm(opts.fallbackConfirm || 'Was the export successful?'));
+            return;
+        }
+        if (typeof appModalResolve !== 'undefined' && appModalResolve) {
+            try { appModalResolve(false); } catch (e) {}
+        }
+        appModalResolve = resolve;
+        titleEl.textContent = opts.title || 'Verify Export';
+        msgEl.textContent = opts.message || 'Verify the files on the USB pendrive.\n\nWas the export successful?';
+        buttonsEl.innerHTML = '';
+        var noBtn = document.createElement('button');
+        noBtn.type = 'button';
+        noBtn.className = 'btn-role-select btn-confirm-cancel';
+        noBtn.textContent = opts.noLabel || 'No — Export again';
+        noBtn.onclick = function () {
+            overlay.style.display = 'none';
+            if (appModalResolve) {
+                appModalResolve(false);
+                appModalResolve = null;
+            }
+        };
+        var yesBtn = document.createElement('button');
+        yesBtn.type = 'button';
+        yesBtn.className = 'btn-role-select btn-confirm-ok';
+        yesBtn.textContent = opts.yesLabel || 'Yes — Verified';
+        yesBtn.onclick = function () {
+            overlay.style.display = 'none';
+            if (appModalResolve) {
+                appModalResolve(true);
+                appModalResolve = null;
+            }
+        };
+        buttonsEl.appendChild(noBtn);
+        buttonsEl.appendChild(yesBtn);
+        overlay.style.display = 'flex';
+    });
+}
+
+function showUsbExportRetentionModal(opts) {
+    opts = opts || {};
+    return new Promise(function (resolve) {
+        var overlay = document.getElementById('app-modal-overlay');
+        var titleEl = document.getElementById('app-modal-title');
+        var msgEl = document.getElementById('app-modal-message');
+        var buttonsEl = document.getElementById('app-modal-buttons');
+        if (!overlay || !titleEl || !msgEl || !buttonsEl) {
+            window.alert(opts.message || 'Export verified.');
+            resolve(true);
+            return;
+        }
+        titleEl.textContent = opts.title || 'Export Verified';
+        msgEl.textContent = opts.message || 'Export verified successfully.';
+        buttonsEl.innerHTML = '';
+        var okBtn = document.createElement('button');
+        okBtn.type = 'button';
+        okBtn.className = 'btn-role-select btn-confirm-ok';
+        okBtn.textContent = 'OK';
+        okBtn.onclick = function () {
+            overlay.style.display = 'none';
+            resolve(true);
+        };
+        buttonsEl.appendChild(okBtn);
+        overlay.style.display = 'flex';
+    });
+}
+
+function showAuditExportVerifyModal() {
+    return showUsbExportVerifyModal({
+        title: 'Verify Audit Export',
+        message: 'Verify the PDF on the USB pendrive.\n\nWas the audit trail export successful?'
+    });
+}
+
+function showAuditExportRetentionModal(entriesScheduled) {
+    var n = parseInt(entriesScheduled, 10);
+    if (isNaN(n) || n < 0) n = 0;
+    return showUsbExportRetentionModal({
+        title: 'Audit Export Verified',
+        message:
+            'Export verified successfully.\n\n' +
+            'The ' + n + ' audit entries included in this export will be permanently removed from this device after 24 hours.\n\n' +
+            'Ensure your USB copy is complete and stored safely.'
+    });
+}
+
+function showReportExportVerifyModal() {
+    return showUsbExportVerifyModal({
+        title: 'Verify Report Export',
+        message: 'Verify the report PDF(s) on the USB pendrive.\n\nWas the report export successful?'
+    });
+}
+
+function showReportExportRetentionModal(reportsScheduled) {
+    var n = parseInt(reportsScheduled, 10);
+    if (isNaN(n) || n < 0) n = 0;
+    return showUsbExportRetentionModal({
+        title: 'Report Export Verified',
+        message:
+            'Export verified successfully.\n\n' +
+            'The ' + n + ' report(s) included in this export will be permanently removed from this device after 24 hours.\n\n' +
+            'Ensure your USB copy is complete and stored safely.'
+    });
+}
+
+function _clientAuditExportOutcome(action, detail, outcome) {
+    try {
+        if (typeof logAuditEvent === 'function') {
+            logAuditEvent(action, detail, {
+                eventType: 'compliance',
+                entityType: 'export',
+                outcome: outcome || 'failed'
+            });
+        }
+    } catch (e) { /* keep USB flow alive */ }
+}
+
+function _confirmReportExportAfterUsb(evt, titleText, retryReportIds) {
+    var exportId = evt && (evt.export_id || evt.batchId || evt.batch_id) ? (evt.export_id || evt.batchId || evt.batch_id) : '';
+    var retryIds = Array.isArray(retryReportIds) ? retryReportIds.slice() : (window._pendingExportRetryIds || null);
+    var allowAutoRetry = window._reportExportAutoRetryAllowed !== false;
+    var base = (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : '';
+    showReportExportVerifyModal().then(function (verified) {
+        if (!verified) {
+            var failBody = { export_id: exportId, verified: false };
+            if (typeof showLoadingOverlay === 'function') {
+                showLoadingOverlay(titleText || 'Export Reports', 'Recording failed export...', { cancellable: false });
+            }
+            apiRequest(base + '/api/reports/export/confirm', {
+                method: 'POST',
+                body: failBody
+            }).then(function (failRes) {
+                if (!failRes || failRes.success !== true) {
+                    _clientAuditExportOutcome('Reports export failed', 'Operator reported USB unsuccessful', 'failed');
+                }
+                return failRes;
+            }).catch(function () {
+                _clientAuditExportOutcome('Reports export failed', 'Operator reported USB unsuccessful', 'failed');
+                return null;
+            }).then(function () {
+                if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+                if (allowAutoRetry && retryIds && retryIds.length) {
+                    window._reportExportAutoRetryAllowed = false;
+                    window._pendingExportRetryIds = null;
+                    if (typeof showAppModal === 'function') {
+                        showAppModal(
+                            'Export failed. Exporting again...',
+                            titleText || 'Export Reports',
+                            function () {
+                                if (typeof _exportReportsWithFlow === 'function') {
+                                    _exportReportsWithFlow(retryIds, {
+                                        title: titleText || 'Export Reports',
+                                        _isVerifyRetry: true
+                                    });
+                                }
+                            }
+                        );
+                    }
+                } else {
+                    window._reportExportAutoRetryAllowed = true;
+                    if (typeof showAppModal === 'function') {
+                        showAppModal(
+                            'Export failed. Check the USB pendrive and use Export Reports again when ready.\n\nNo data will be erased until you confirm a successful export.',
+                            titleText || 'Export Reports'
+                        );
+                    }
+                }
+            });
+            return;
+        }
+        window._reportExportAutoRetryAllowed = true;
+        if (!exportId) {
+            if (typeof showAppModal === 'function') {
+                showAppModal('Could not confirm export (missing session). Please export again.', titleText);
+            }
+            return;
+        }
+        if (typeof showLoadingOverlay === 'function') {
+            showLoadingOverlay(titleText, 'Confirming export...', { cancellable: false });
+        }
+        apiRequest(base + '/api/reports/export/confirm', {
+            method: 'POST',
+            body: { export_id: exportId, verified: true }
+        }).then(function (confirmRes) {
+            if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+            if (confirmRes && confirmRes.success && confirmRes.scheduled) {
+                if (typeof showAppModal === 'function') {
+                    showAppModal(
+                        'Report export successful.',
+                        titleText,
+                        function () {
+                            showReportExportRetentionModal(confirmRes.reports_scheduled).then(function () {
+                                if (typeof loadReports === 'function') {
+                                    loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+                                }
+                            });
+                        }
+                    );
+                }
+            } else {
+                if (typeof showAppModal === 'function') {
+                    showAppModal(
+                        (confirmRes && confirmRes.error) || 'Could not schedule retention',
+                        titleText
+                    );
+                }
+            }
+        }).catch(function (confirmErr) {
+            if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+            var text = typeof _friendlyExportError === 'function' ? _friendlyExportError(confirmErr) : String(confirmErr);
+            if (typeof showAppModal === 'function') showAppModal(text, titleText);
+        });
+    });
+}
+
+
 function _exportReportsWithFlow(reportIds, opts) {
     var ids = (reportIds || []).map(function (x) { return parseInt(x, 10); }).filter(function (x) { return !isNaN(x) && x > 0; });
     if (!ids.length) {
@@ -2314,6 +2539,7 @@ function _exportReportsWithFlow(reportIds, opts) {
                     var batchId = stageRes && (stageRes.batchId || stageRes.batch_id);
                     var payload = { report_ids: ids, device_path: devicePath };
                     if (batchId) payload.batch_id = batchId;
+                    window._pendingExportRetryIds = ids;
                     return _streamExportReports(payload, titleText, exportHeaders);
                 });
             });
@@ -2440,12 +2666,26 @@ function _handleExportEvent(evt, titleText) {
         if (typeof setLoadingProgress === 'function') setLoadingProgress(100, 'Export complete', '');
         setTimeout(function () {
             if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
-            var msg = _summariseExportResult(evt);
-            if (evt.export_directory) msg += '\n' + evt.export_directory;
-            if (typeof showAppModal === 'function') showAppModal(msg, titleText);
-            else kioskAlert(msg);
-            if (typeof loadReports === 'function') {
-                loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+            if (evt.ok && (evt.export_id || evt.batchId || evt.batch_id)) {
+                window._pendingExportRetryIds = (window._pendingExportRetryIds || null);
+                if (typeof _confirmReportExportAfterUsb === 'function') {
+                    _confirmReportExportAfterUsb(evt, titleText, window._pendingExportRetryIds || null);
+                } else {
+                    var msg = _summariseExportResult(evt);
+                    if (typeof showAppModal === 'function') showAppModal(msg, titleText);
+                }
+            } else if (evt.ok) {
+                var msgOk = _summariseExportResult(evt);
+                if (evt.export_directory) msgOk += '\n' + evt.export_directory;
+                if (typeof showAppModal === 'function') showAppModal(msgOk, titleText);
+                else kioskAlert(msgOk);
+                if (typeof loadReports === 'function') {
+                    loadReports(typeof currentReportFilter !== 'undefined' ? currentReportFilter : null);
+                }
+            } else {
+                var failMsg = 'Export finished but no files were written.';
+                if (typeof showAppModal === 'function') showAppModal(failMsg, titleText);
+                else kioskAlert(failMsg);
             }
         }, 350);
         return;
@@ -8261,9 +8501,20 @@ function submitExpiredPasswordReset() {
         if (res.ok && res.body && (res.body.success || res.body.ok)) {
             window._mandatoryPasswordResetPending = false;
             window._passwordResetScreenMode = '';
-            kioskAlert('Password updated. Please log in.');
-            if (typeof showLoginScreen === 'function') showLoginScreen();
-            else if (typeof goToPage === 'function') goToPage('login');
+            var dataUser = res.body.user || null;
+            if (dataUser) {
+                window.currentUser = dataUser;
+                try { localStorage.setItem('currentUser', JSON.stringify(dataUser)); } catch (eCu) {}
+                try { if (typeof currentUser !== 'undefined') currentUser = dataUser; } catch (eCu2) {}
+                if (typeof updateProfileFromCurrentUser === 'function') updateProfileFromCurrentUser(dataUser);
+            }
+            if (typeof _restoreSidebarAndHeaderAfterExpiredReset === 'function') {
+                _restoreSidebarAndHeaderAfterExpiredReset();
+            }
+            if (typeof showAppContainer === 'function') showAppContainer();
+            if (typeof refreshActiveQaCount === 'function') refreshActiveQaCount();
+            if (typeof goToPage === 'function') goToPage('home');
+            kioskAlert('Password updated.');
         } else {
             kioskAlert((res.body && (res.body.error || res.body.message)) || 'Password reset failed');
         }

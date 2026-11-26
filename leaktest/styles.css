@@ -6886,3 +6886,25 @@ input[type="number"] {
     background: linear-gradient(135deg, #3b82f6, #2563eb);
     color: #ffffff;
 }
+
+.report-status-badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+.report-status-pending {
+    background: #FEF3C7;
+    color: #92400E;
+}
+.report-status-approved {
+    background: #D1FAE5;
+    color: #047857;
+}
+.report-status-aborted {
+    background: #FEE2E2;
+    color: #B91C1C;
+}
+

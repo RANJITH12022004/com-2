@@ -4912,8 +4912,10 @@ def audit_export_stage():
         return jsonify({
             "success": True,
             "batchId": batch.get("id"),
+            "export_id": batch.get("id"),
             "entryCount": len(entry_ids),
             "entryIds": entry_ids,
+            "deprecated": "Prefer /api/audit/export then /api/audit/export/confirm",
         }), 200
     except Exception as e:
         app.logger.exception("Error staging audit export")
@@ -4944,8 +4946,10 @@ def reports_export_stage():
         return jsonify({
             "success": True,
             "batchId": batch.get("id"),
+            "export_id": batch.get("id"),
             "reportCount": len(report_ids),
             "reportIds": report_ids,
+            "deprecated": "Prefer stream/export then /api/reports/export/confirm",
         }), 200
     except Exception as e:
         app.logger.exception("Error staging report export")
@@ -5028,19 +5032,28 @@ def export_audit_trails():
             power_off = bool(data.get("power_off") or False)
             unmount_detail = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=power_off)
 
-        batch_id = (data.get("batch_id") or data.get("batchId") or "").strip()
+        batch_id = (data.get("batch_id") or data.get("batchId") or data.get("export_id") or "").strip()
         ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
-        if batch_id:
-            audit_service.confirm_audit_export_batch(batch_id, str(out_path), approver_username=ap_u)
-            _audit_export_action(
-                "Audit export cycle started",
-                "entries={} | batch={}".format(len(entries), batch_id),
-                cur,
-                export_verifier,
-            )
+        if not batch_id:
+            entry_ids = [e.get("id") for e in entries if e.get("id") is not None]
+            exporter = str((cur or {}).get("username") or (cur or {}).get("name") or "").strip()
+            batch = audit_service.stage_audit_export(entry_ids, exporter, ap_u or "", filters=filters)
+            batch_id = str(batch.get("id") or "")
+        # Do not confirm yet — operator must verify USB via /api/audit/export/confirm
+        try:
+            batches = audit_service.read_audit_export_schedule()
+            for b in batches:
+                if str(b.get("id")) == str(batch_id):
+                    b["pdfPath"] = str(out_path)
+                    if ap_u:
+                        b["approverUsername"] = ap_u
+                    break
+            audit_service.write_audit_export_schedule(batches)
+        except Exception:
+            app.logger.exception("Failed attaching pdfPath to staged audit export")
         _audit_export_action(
             "Audit trail exported",
-            "pdf {} | entries {}".format(out_path, len(entries)),
+            "pdf {} | entries {} | awaiting USB verify | export_id={}".format(out_path, len(entries), batch_id),
             cur,
             export_verifier,
         )
@@ -5052,7 +5065,9 @@ def export_audit_trails():
             "entries": len(entries),
             "unmount_detail": unmount_detail,
             "batchId": batch_id or None,
-            "retentionNote": "Exported audit rows will be purged from the device 24 hours after successful export.",
+            "export_id": batch_id or None,
+            "entries_staged": len(entries) if batch_id else 0,
+            "retentionNote": "After you verify the USB copy, exported audit rows are purged from this device after 24 hours.",
             "approvedBy": ap_u,
         }), 200
     except Exception as e:
@@ -5063,6 +5078,142 @@ def export_audit_trails():
                 pass
         app.logger.exception("Error exporting audit trails")
         return jsonify({"success": False, "error": _friendly_export_error(e)}), 500
+
+
+
+
+@app.route("/api/audit/export/confirm", methods=["POST"])
+def confirm_audit_export():
+    """Operator confirmed USB audit export; starts 24h retention timer (LeakTest contract)."""
+    try:
+        cur = data_service.get_current_user()
+        if not cur:
+            return jsonify({"success": False, "error": "Unauthorized"}), 401
+        audit_gate = _require_session_internal(
+            "audit-view",
+            "Forbidden. You do not have permission to export audit trails.",
+        )
+        if audit_gate:
+            return audit_gate
+        data = request.get_json(force=True, silent=True) or {}
+        export_id = (data.get("export_id") or data.get("batchId") or data.get("batch_id") or "").strip()
+        verified = bool(data.get("verified"))
+        if not verified:
+            rejected = None
+            if export_id:
+                try:
+                    reject_fn = getattr(audit_service, "reject_audit_export_pending", None)
+                    if callable(reject_fn):
+                        rejected = reject_fn(export_id)
+                except Exception:
+                    app.logger.exception("Failed rejecting audit export staging")
+            try:
+                _audit_export_action(
+                    "Audit trail export failed",
+                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
+                    cur,
+                    None,
+                )
+            except Exception:
+                app.logger.exception("Failed writing audit export failure row")
+            return jsonify({"success": True, "verified": False, "scheduled": False, "retry": True, "rejected": bool(rejected)}), 200
+        if not export_id:
+            return jsonify({"success": False, "error": "Missing export_id"}), 400
+        scheduled = audit_service.confirm_audit_export_verified(export_id)
+        if not scheduled:
+            # Fallback: treat as batch confirm if helper missing mapping
+            scheduled_batch = audit_service.confirm_audit_export_batch(export_id)
+            if not scheduled_batch:
+                return jsonify({"success": False, "error": "Export session expired or invalid. Export again."}), 400
+            scheduled = {
+                "entry_ids": list(scheduled_batch.get("entryIds") or []),
+                "purge_at_ms": int(scheduled_batch.get("confirmedAt") or 0),
+            }
+        n_entries = len(scheduled.get("entry_ids") or [])
+        try:
+            _audit_export_action(
+                "Export completed",
+                "Audit trail export successful | {} entries scheduled for removal after 24 hours".format(n_entries),
+                cur,
+                None,
+            )
+        except Exception:
+            app.logger.exception("Failed writing audit export completed row")
+        return jsonify({
+            "success": True,
+            "verified": True,
+            "scheduled": True,
+            "purge_at_ms": int(scheduled.get("purge_at_ms") or 0),
+            "entries_scheduled": n_entries,
+            "batchId": export_id,
+            "export_id": export_id,
+        }), 200
+    except Exception as e:
+        app.logger.exception("Error confirming audit export")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@app.route("/api/reports/export/confirm", methods=["POST"])
+def confirm_report_export():
+    """Operator confirmed USB report export; starts 24h retention timer (LeakTest contract)."""
+    try:
+        cur = data_service.get_current_user()
+        if not cur:
+            return jsonify({"success": False, "error": "Unauthorized"}), 401
+        if not _session_has_internal("export-usb"):
+            return jsonify({"success": False, "error": "Forbidden."}), 403
+        data = request.get_json(force=True, silent=True) or {}
+        export_id = (data.get("export_id") or data.get("batchId") or data.get("batch_id") or "").strip()
+        verified = bool(data.get("verified"))
+        if not verified:
+            rejected = None
+            if export_id:
+                try:
+                    reject_fn = getattr(data_service, "reject_report_export_pending", None)
+                    if callable(reject_fn):
+                        rejected = reject_fn(export_id)
+                except Exception:
+                    app.logger.exception("Failed rejecting report export staging")
+            try:
+                _audit_export_action(
+                    "Reports export failed",
+                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
+                    cur,
+                    None,
+                )
+            except Exception:
+                app.logger.exception("Failed writing report export failure row")
+            return jsonify({"success": True, "verified": False, "scheduled": False, "retry": True, "rejected": bool(rejected)}), 200
+        if not export_id:
+            return jsonify({"success": False, "error": "Missing export_id"}), 400
+        scheduled = data_service.confirm_report_export_verified(export_id)
+        if not scheduled:
+            scheduled_batch = data_service.confirm_report_export_batch(export_id)
+            if not scheduled_batch:
+                return jsonify({"success": False, "error": "Export session expired or invalid. Export again."}), 400
+            scheduled = {"report_ids": list(scheduled_batch.get("reportIds") or [])}
+        n_reports = len(scheduled.get("report_ids") or [])
+        try:
+            _audit_export_action(
+                "Export completed",
+                "Report export successful | {} report(s) scheduled for removal after 24 hours".format(n_reports),
+                cur,
+                None,
+            )
+        except Exception:
+            app.logger.exception("Failed writing report export completed row")
+        return jsonify({
+            "success": True,
+            "verified": True,
+            "scheduled": True,
+            "purge_at_ms": int(scheduled.get("purge_at_ms") or 0),
+            "reports_scheduled": n_reports,
+            "batchId": export_id,
+            "export_id": export_id,
+        }), 200
+    except Exception as e:
+        app.logger.exception("Error confirming report export")
+        return jsonify({"success": False, "error": str(e)}), 500
 
 
 # =================== CALCULATE ==========================
@@ -5537,8 +5688,16 @@ def export_reports():
             cur,
             export_verifier,
         )
-        if batch_id and exported_files:
-            data_service.confirm_report_export_batch(batch_id)
+        if not batch_id and exported_files:
+            exporter = str((cur or {}).get("username") or (cur or {}).get("name") or "").strip()
+            ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
+            batch = data_service.stage_report_export(
+                [int(x) for x in report_ids if x is not None],
+                exporter,
+                ap_u or "",
+            )
+            batch_id = str(batch.get("id") or "")
+        # Defer confirm until /api/reports/export/confirm
         unmount_detail = None
         if mounted_now and not requested_export_path:
             power_off = bool(data.get("power_off") or False)
@@ -5553,6 +5712,7 @@ def export_reports():
             "unmount_detail": unmount_detail,
             "device_path": device_path or (devices[0]["path"] if len(devices) == 1 else None),
             "batchId": batch_id or None,
+            "export_id": batch_id or None,
         }), 200
     except Exception as e:
         if mounted_now:
@@ -5716,8 +5876,15 @@ def export_reports_stream():
             )
 
             result["ok"] = (len(result["failed"]) == 0 and result["count"] > 0)
-            if batch_id and result["ok"]:
-                data_service.confirm_report_export_batch(batch_id)
+            if result["ok"] and not batch_id:
+                exporter = str((cur or {}).get("username") or (cur or {}).get("name") or "").strip()
+                ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
+                try:
+                    batch = data_service.stage_report_export(report_ids, exporter, ap_u or "")
+                    batch_id = str(batch.get("id") or "")
+                except Exception:
+                    app.logger.exception("Failed staging report export after stream")
+            # Defer confirm until /api/reports/export/confirm
             yield _emit({
                 "event": "done",
                 "percent": 100,
@@ -5729,6 +5896,7 @@ def export_reports_stream():
                 "device_path": result["device_path"],
                 "unmount_detail": unmount_detail,
                 "batchId": batch_id or None,
+                "export_id": batch_id or None,
             })
         except Exception as e:
             app.logger.exception("[EXPORT-STREAM] Unexpected failure")
@@ -6164,7 +6332,7 @@ def biometric_enroll():
             return jsonify({"ok": False, "error": "Member account is not active"}), 403
         template_id = data_service.resolve_enroll_template_id(member, payload.get("templateId"))
         timeout_sec = float(payload.get("captureTimeoutSec") or BIOMETRIC_ENROLL_TIMEOUT_SEC)
-        enrolled = biometric_service.enroll(template_id, capture_timeout_sec=timeout_sec)
+        enrolled = biometric_service.enroll(template_id, capture_timeout_sec=timeout_sec) or {}
         if not enrolled.get("ok"):
             _audit_event(action="Biometric enroll", outcome="failed", entity_type="member", entity_id=member.get("id"), entity_name=username, details=enrolled.get("error") or "Unknown error", target_user=username, before=before_member, extra={"templateId": template_id})
             return jsonify(enrolled), 400
@@ -6256,7 +6424,7 @@ def biometric_enroll_capture():
                     template_id = data_service.get_next_fingerprint_template_id()
             except ValueError as ve:
                 return jsonify({"ok": False, "error": str(ve)}), 400
-            captured = biometric_service.capture_enroll_finger(0x01, timeout_sec=timeout_sec)
+            captured = biometric_service.capture_enroll_finger(0x01, timeout_sec=timeout_sec) or {}
             if not captured.get("ok"):
                 _clear_enroll_session(username)
                 return jsonify(captured), 400
@@ -6278,26 +6446,27 @@ def biometric_enroll_capture():
             _clear_enroll_session(username)
             return jsonify({"ok": False, "error": "Enrollment session expired. Start again."}), 400
 
-        captured = biometric_service.capture_enroll_finger(0x02, timeout_sec=timeout_sec)
+        captured = biometric_service.capture_enroll_finger(0x02, timeout_sec=timeout_sec) or {}
         if not captured.get("ok"):
             _clear_enroll_session(username)
-            return jsonify(captured), 400
+            return jsonify(captured if captured else {"ok": False, "error": "Fingerprint capture failed"}), 400
 
-        finalized = biometric_service.finalize_enroll(template_id)
+        finalized = biometric_service.finalize_enroll(template_id) or {}
         _clear_enroll_session(username)
         if not finalized.get("ok"):
-            _audit_event(
-                action="Biometric enroll",
-                outcome="failed",
-                entity_type="member",
-                entity_id=member.get("id"),
-                entity_name=username,
-                details=finalized.get("error") or "Unknown error",
-                target_user=username,
-                before=before_member,
-                extra={"templateId": template_id},
-            )
-            return jsonify(finalized), 400
+            if member:
+                _audit_event(
+                    action="Biometric enroll",
+                    outcome="failed",
+                    entity_type="member",
+                    entity_id=member.get("id"),
+                    entity_name=username,
+                    details=finalized.get("error") or "Unknown error",
+                    target_user=username,
+                    before=before_member,
+                    extra={"templateId": template_id},
+                )
+            return jsonify(finalized if finalized else {"ok": False, "error": "Fingerprint enrollment failed"}), 400
 
         if draft_enroll or not member:
             _set_enroll_session(username, {

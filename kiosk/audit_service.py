@@ -815,6 +815,42 @@ def confirm_audit_export_batch(
     return found
 
 
+
+
+def reject_audit_export_pending(export_id: str) -> Optional[Dict[str, Any]]:
+    """Operator reported USB unsuccessful: drop unconfirmed staged batch (no purge)."""
+    want = str(export_id or "").strip()
+    if not want:
+        return None
+    batches = read_audit_export_schedule()
+    found = None
+    kept = []
+    for b in batches:
+        if str(b.get("id") or "").strip() == want and not b.get("confirmedAt"):
+            found = dict(b)
+            continue
+        kept.append(b)
+    if found is not None:
+        write_audit_export_schedule(kept)
+    return found
+
+
+def confirm_audit_export_verified(export_id: str, pdf_path: Optional[str] = None, approver_username: str = "") -> Optional[Dict[str, Any]]:
+    """Operator confirmed USB PDF OK: start 24h retention (confirm batch)."""
+    confirmed = confirm_audit_export_batch(export_id, pdf_path=pdf_path, approver_username=approver_username)
+    if not confirmed:
+        return None
+    return {
+        "export_id": str(confirmed.get("id") or export_id),
+        "entry_ids": list(confirmed.get("entryIds") or []),
+        "exported_by": {"username": confirmed.get("exporterUsername") or ""},
+        "approved_by": {"username": confirmed.get("approverUsername") or ""},
+        "pdf_path": str(confirmed.get("pdfPath") or pdf_path or ""),
+        "confirmed_at_ms": int(confirmed.get("confirmedAt") or 0),
+        "purge_at_ms": int(confirmed.get("confirmedAt") or 0) + int(EXPORT_PURGE_AFTER_MS),
+    }
+
+
 def delete_entries_by_ids(entry_ids: List[Any]) -> int:
     """Delete audit rows with matching primary keys only."""
     if not entry_ids or not _audit_db_path or not _audit_db_path.exists():

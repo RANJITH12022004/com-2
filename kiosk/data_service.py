@@ -2322,6 +2322,44 @@ def confirm_report_export_batch(batch_id: str) -> Optional[Dict[str, Any]]:
     return found
 
 
+
+
+def reject_report_export_pending(export_id: str):
+    """Operator reported USB unsuccessful: drop unconfirmed staged batch (no purge)."""
+    want = str(export_id or "").strip()
+    if not want:
+        return None
+    batches = read_report_export_schedule()
+    found = None
+    kept = []
+    for b in batches:
+        if str(b.get("id") or "").strip() == want and not b.get("confirmedAt"):
+            found = dict(b)
+            continue
+        kept.append(b)
+    if found is not None:
+        write_report_export_schedule(kept)
+    return found
+
+
+def confirm_report_export_verified(export_id: str) -> Optional[Dict[str, Any]]:
+    """Operator confirmed USB PDFs OK: start 24h retention (confirm batch)."""
+    confirmed = confirm_report_export_batch(export_id)
+    if not confirmed:
+        return None
+    import time
+    confirmed_ms = int(confirmed.get("confirmedAt") or int(time.time() * 1000))
+    purge_ms = confirmed_ms + int(REPORT_EXPORT_PURGE_AFTER_MS)
+    return {
+        "export_id": str(confirmed.get("id") or export_id),
+        "report_ids": list(confirmed.get("reportIds") or []),
+        "exported_by": {"username": confirmed.get("exporterUsername") or ""},
+        "approved_by": {"username": confirmed.get("approverUsername") or ""},
+        "confirmed_at_ms": confirmed_ms,
+        "purge_at_ms": purge_ms,
+    }
+
+
 def purge_report_files(report_id: int, reports_dir: pathlib.Path) -> None:
     """Remove PDF and text artifacts for a report id."""
     rid = int(report_id)

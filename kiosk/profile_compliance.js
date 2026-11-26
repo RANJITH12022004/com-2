@@ -1462,7 +1462,69 @@ function exportAuditTrails() {
                             setTimeout(function () {
                                 hideLoadingOverlay();
                                 if (typeof endKioskExportGuard === 'function') endKioskExportGuard();
-                                showModalCompat('Audit trail export successful.', titleText);
+                                var exportId = res.export_id || res.batchId || res.batch_id || '';
+                                var allowAuditRetry = window._auditExportAutoRetryAllowed !== false;
+                                var verifyFn = (typeof showAuditExportVerifyModal === 'function')
+                                    ? showAuditExportVerifyModal
+                                    : function () { return Promise.resolve(window.confirm('Was the audit trail export successful?')); };
+                                verifyFn().then(function (verified) {
+                                    if (!verified) {
+                                        if (typeof showLoadingOverlay === 'function') {
+                                            showLoadingOverlay(titleText, 'Recording failed export...', { cancellable: false });
+                                        }
+                                        apiRequest(API_BASE + '/api/audit/export/confirm', {
+                                            method: 'POST',
+                                            body: { export_id: exportId, verified: false }
+                                        }).catch(function () { return null; }).then(function () {
+                                            if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+                                            if (allowAuditRetry) {
+                                                window._auditExportAutoRetryAllowed = false;
+                                                showModalCompat('Export failed. Exporting audit trails again...', titleText);
+                                                setTimeout(function () {
+                                                    if (typeof exportAuditTrails === 'function') exportAuditTrails();
+                                                }, 400);
+                                            } else {
+                                                window._auditExportAutoRetryAllowed = true;
+                                                showModalCompat(
+                                                    'Export failed. Check the USB pendrive and use Export Audit again when ready.\n\nNo data will be erased until you confirm a successful export.',
+                                                    titleText
+                                                );
+                                            }
+                                        });
+                                        return;
+                                    }
+                                    window._auditExportAutoRetryAllowed = true;
+                                    if (!exportId) {
+                                        showModalCompat('Could not confirm export (missing session). Please export again.', titleText);
+                                        return;
+                                    }
+                                    if (typeof showLoadingOverlay === 'function') {
+                                        showLoadingOverlay(titleText, 'Confirming export...', { cancellable: false });
+                                    }
+                                    apiRequest(API_BASE + '/api/audit/export/confirm', {
+                                        method: 'POST',
+                                        body: { export_id: exportId, verified: true }
+                                    }).then(function (confirmRes) {
+                                        if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+                                        if (confirmRes && confirmRes.success && confirmRes.scheduled) {
+                                            showModalCompat('Audit trail export successful.', titleText);
+                                            if (typeof showAuditExportRetentionModal === 'function') {
+                                                showAuditExportRetentionModal(confirmRes.entries_scheduled);
+                                            }
+                                            if (typeof applyAuditFiltersAndRefresh === 'function') {
+                                                applyAuditFiltersAndRefresh();
+                                            }
+                                        } else {
+                                            showModalCompat(
+                                                (confirmRes && confirmRes.error) || 'Could not confirm audit trail export. Please try again.',
+                                                titleText
+                                            );
+                                        }
+                                    }).catch(function (confirmErr) {
+                                        if (typeof hideLoadingOverlay === 'function') hideLoadingOverlay();
+                                        showModalCompat(_friendlyExportError(confirmErr), titleText);
+                                    });
+                                });
                             }, 350);
                         }, 250);
                     } else {
