@@ -7034,8 +7034,7 @@ function _abortTestRunAndSaveWithRemarks(remarks) {
             resetQuickTestFormAfterRunIfPending();
             var reportId = (result && result.id) ? result.id : null;
             if (reportId) {
-                _saveReportPdfSilent(reportId);
-                openReportPreview(reportId);
+                openReportPreview(reportId, { setGate: true });
             } else {
                 goToPage('reports');
                 if (typeof loadReports === 'function') loadReports();

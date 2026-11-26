@@ -2700,12 +2700,10 @@ def create_report():
             enriched = _stamp_report_operator(enriched)
             td = enriched.get("testData") if isinstance(enriched.get("testData"), dict) else {}
             run_status = str(td.get("status") or enriched.get("status") or "").strip().lower()
-            if run_status == "aborted":
-                enriched["reportApprovalStatus"] = "aborted"
-            else:
-                enriched["reportApprovalStatus"] = "pending"
-                for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
-                    enriched.pop(k, None)
+            # Operator aborts still require Pass/Fail approval.
+            enriched["reportApprovalStatus"] = "pending"
+            for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+                enriched.pop(k, None)
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
@@ -2934,22 +2932,19 @@ def abort_report(report_id):
         td["status"] = "aborted"
         report["testData"] = td
         report["status"] = "aborted"
-        report["reportApprovalStatus"] = "aborted"
+        # Keep pending so aborted reports still require approval (Approve later / Pass-Fail).
+        report["reportApprovalStatus"] = "pending"
+        for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+            report.pop(k, None)
         if not report.get("completedAt"):
             report["completedAt"] = _utc_now_iso()
         data_service.save_report(report)
-        pdf_ok = False
         try:
-            pdf_ok = _generate_report_pdf_file(report_id, write_audit=False)
+            _remove_report_pdf_file(report_id)
         except Exception:
-            app.logger.exception("Aborted-report PDF generation failed for id %s", report_id)
-        if pdf_ok:
-            _audit_report_pdf_generated(report_id, report)
+            pass
         ctx = _format_report_audit_details(report_id, report)
-        abort_detail = ctx
-        if pdf_ok:
-            abort_detail = "{} | aborted PDF saved".format(ctx)
-        _audit(session_un or None, role or None, "Report aborted", abort_detail)
+        _audit(session_un or None, role or None, "Report aborted", ctx + " | awaiting approval")
         return jsonify({"ok": True, "report": report}), 200
     except Exception as e:
         app.logger.exception("Error aborting report")

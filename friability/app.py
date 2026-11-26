@@ -2291,16 +2291,11 @@ def create_report():
             abort_cause = _report_abort_cause(report_data) or _report_abort_cause(enriched)
             status_now = str(enriched.get("status") or report_data.get("status") or "").strip().lower()
             if abort_cause == ABORT_CAUSE_OPERATOR or status_now == "aborted":
+                # Keep run marked aborted, but still require Pass/Fail approval.
                 enriched = _apply_operator_abort_finalize_to_report(enriched)
-                enriched["reportApprovalStatus"] = "approved"
-                enriched["approvedBy"] = "System"
-                enriched["approvedByUsername"] = "system"
-                if not enriched.get("approvedAt"):
-                    enriched["approvedAt"] = _utc_now_iso()
-            else:
-                enriched["reportApprovalStatus"] = "pending"
-                for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
-                    enriched.pop(k, None)
+            enriched["reportApprovalStatus"] = "pending"
+            for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+                enriched.pop(k, None)
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
