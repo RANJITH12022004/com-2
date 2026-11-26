@@ -93,14 +93,11 @@ body {
     left: 0;
     width: 1024px;
     height: 600px;
-    background: var(--bg-primary);
+    background: #111827;
     z-index: 100;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding-top: 0;
-    box-sizing: border-box;
-    overflow: hidden;
     animation: fadeIn 0.5s ease-out;
 }
 
@@ -108,32 +105,39 @@ body {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    max-width: 400px;
+    max-width: min(960px, 100%);
+    padding: 0 var(--spacing-md);
+    box-sizing: border-box;
 }
 
 .login-logo {
-    width: 300px;
+    width: 280px;
     height: auto;
-    margin-top: 8px;
     margin-bottom: 4px;
-    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
+    filter: none;
 }
 
 .welcome-text {
-    font-size: 32px;
+    font-size: 2.25rem;
     font-weight: 700;
     color: var(--text-primary);
-    margin-bottom: 4px;
+    margin-bottom: 6px;
     letter-spacing: -0.5px;
+    line-height: 1.2;
+    white-space: nowrap;
+    text-align: center;
+    max-width: 100%;
 }
 
 .login-form-box {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
     width: 100%;
+    max-width: 380px;
+    align-self: center;
 }
 
 .login-input {
@@ -141,11 +145,15 @@ body {
     background: var(--bg-tertiary);
     border: 1px solid var(--glass-border);
     border-radius: var(--radius-md);
-    padding: 18px 20px;
-    color: white;
-    font-size: 18px;
-    transition: all 0.3s ease;
+    padding: 14px 18px;
+    color: var(--text-primary);
+    font-size: 15px;
+    transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
     outline: none;
+}
+
+.login-input::placeholder {
+    color: var(--text-muted);
 }
 
 .login-input:focus {
@@ -160,8 +168,8 @@ body {
     color: white;
     border: none;
     border-radius: var(--radius-md);
-    padding: 18px;
-    font-size: 20px;
+    padding: 14px;
+    font-size: 18px;
     font-weight: 700;
     cursor: pointer;
     display: flex;
@@ -173,9 +181,9 @@ body {
 }
 
 .login-btn:hover {
-    background: var(--color-primary-light);
+    background: var(--color-primary-hover);
     transform: translateY(-2px);
-    box-shadow: 0 15px 30px rgba(0, 122, 255, 0.4);
+    box-shadow: 0 12px 28px rgba(0, 122, 255, 0.45);
 }
 
 .login-btn:active {
@@ -184,9 +192,9 @@ body {
 
 .login-footer-link {
     display: block;
-    margin-top: 16px;
+    margin-top: 6px;
     color: #6b7280;
-    font-size: 13px;
+    font-size: 12px;
     text-decoration: none;
     text-align: center;
 }
@@ -196,20 +204,75 @@ body {
 }
 
 .login-footer-info {
-    font-size: 16px;
-    color: var(--text-secondary);
-    margin-top: 2px;
-    margin-bottom: 0;
+    display: none;
+    margin-top: 8px;
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: rgba(209, 213, 219, 0.9);
     text-align: center;
-    position: relative;
-    top: -10px;
 }
 
-#page-login .login-footer-link {
-    margin-top: 6px;
-    position: relative;
-    top: -10px;
+/* Or divider */
+.login-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 2px 0;
 }
+
+.login-divider-line {
+    flex: 1;
+    height: 1px;
+    background: rgba(255, 255, 255, 0.15);
+}
+
+.login-divider-text {
+    color: rgba(255, 255, 255, 0.45);
+    font-size: 14px;
+    font-style: italic;
+    font-weight: 500;
+    letter-spacing: 0.5px;
+}
+
+/* Biometric button */
+.login-biometric-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 8px 0;
+    transition: all 0.3s ease;
+}
+
+.login-biometric-btn:hover .biometric-icon {
+    transform: scale(1.08);
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.biometric-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.8);
+    transition: all 0.3s ease;
+}
+
+.login-biometric-btn span {
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+}
+
 
 @keyframes fadeIn {
     from {
