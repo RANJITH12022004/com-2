@@ -10823,3 +10823,438 @@ input[type="number"] {
     background: linear-gradient(135deg, #3b82f6, #2563eb);
     color: #ffffff;
 }
+
+/* ===== LeakTest shared-shell visual parity (login/members/settings/modals/forms) ===== */
+/* Appended intentionally so shared screens match LeakTest colour/size/font/shape. */
+
+.welcome-text {
+    font-size: 2.25rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 6px;
+    letter-spacing: -0.5px;
+    line-height: 1.2;
+}
+
+.section-title {
+    font-size: 22px !important;
+    font-weight: 700 !important;
+    margin-bottom: var(--spacing-xs) !important;
+    color: var(--text-primary) !important;
+    letter-spacing: -0.03em !important;
+    background: none !important;
+    -webkit-background-clip: initial !important;
+    background-clip: initial !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+}
+
+.section-subtitle {
+    margin-bottom: 14px;
+    font-size: 13px;
+    text-align: left;
+    color: var(--text-secondary);
+    opacity: 1;
+}
+
+.form-group label {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.input-field,
+select.input-field,
+textarea.input-field {
+    width: 100%;
+    background: var(--bg-tertiary) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-md) !important;
+    padding: 12px 16px !important;
+    color: var(--text-primary) !important;
+    font-size: 16px !important;
+    font-weight: 400 !important;
+    letter-spacing: normal !important;
+}
+
+.input-field:focus,
+select.input-field:focus,
+textarea.input-field:focus {
+    outline: none;
+    border-color: var(--color-primary) !important;
+    box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.2);
+}
+
+.btn {
+    padding: 12px 20px;
+    border-radius: var(--radius-md);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    border: none;
+    transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.btn-primary {
+    background: var(--color-primary) !important;
+    color: white !important;
+    box-shadow: 0 2px 8px rgba(0, 122, 255, 0.3);
+}
+
+.btn-primary:hover {
+    background: var(--color-primary-hover) !important;
+}
+
+.btn-secondary {
+    background: rgba(255, 255, 255, 0.15) !important;
+    color: white !important;
+    border: 1px solid var(--glass-border) !important;
+}
+
+.btn-blue {
+    background: #3b82f6 !important;
+    color: white !important;
+}
+
+.btn-orange {
+    background: #f97316 !important;
+    color: white !important;
+}
+
+.permissions-panel {
+    margin-top: 14px;
+    padding: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.permission-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+    width: 100%;
+    min-height: 80px;
+    padding-bottom: 8px;
+}
+
+.permission-card {
+    border: 1px solid rgba(148, 163, 184, 0.45) !important;
+    border-radius: 10px !important;
+    padding: 12px !important;
+    background: rgba(30, 41, 59, 0.92) !important;
+    color: var(--text-primary) !important;
+    min-height: 72px;
+}
+
+.permission-card.is-selected {
+    border-width: 2px !important;
+}
+
+.permission-card-title {
+    font-size: 0.92rem;
+    font-weight: 700;
+    margin-bottom: 4px;
+    color: var(--text-primary);
+}
+
+.permission-card-desc {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    min-height: 30px;
+    line-height: 1.35;
+}
+
+.profile-power-btn-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.profile-power-btn {
+    min-height: 48px !important;
+    min-width: 140px !important;
+    padding: 12px 18px !important;
+    border-radius: 12px !important;
+    border: 2px solid rgba(148, 163, 184, 0.55) !important;
+    background: #e2e8f0 !important;
+    color: #0f172a !important;
+    font-size: 15px !important;
+    font-weight: 700 !important;
+}
+
+.profile-power-btn.is-selected {
+    background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+    border-color: transparent !important;
+    color: #ffffff !important;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+}
+
+.profile-power-empty {
+    padding: 8px 2px;
+    color: #64748b;
+    font-size: 14px;
+}
+
+.member-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0;
+    font-size: 16px !important;
+    background: var(--bg-card);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-sm);
+}
+
+.member-table th {
+    font-weight: 600;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    background: var(--bg-tertiary);
+}
+
+.member-table td {
+    padding: 12px 14px;
+    vertical-align: middle;
+}
+
+.btn-member-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 0 0 6px;
+    padding: 7px 12px;
+    font-size: 12px;
+    min-width: 0;
+}
+
+.btn-unlock {
+    background: linear-gradient(135deg, #0ea5e9, #0284c7) !important;
+    color: #fff !important;
+}
+
+.btn-enable {
+    background: linear-gradient(135deg, #22c55e, #16a34a) !important;
+    color: #fff !important;
+}
+
+.settings-card {
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: var(--radius-lg) !important;
+    padding: var(--spacing-xl) var(--spacing-lg) !important;
+    gap: var(--spacing-md) !important;
+    box-shadow: var(--shadow-md) !important;
+    min-height: 148px;
+    color: white;
+}
+
+.settings-card h3 {
+    color: white !important;
+    font-size: 18px !important;
+    font-weight: 600 !important;
+    text-align: center;
+    margin: 0;
+    line-height: 1.2;
+}
+
+.settings-card p {
+    color: rgba(255, 255, 255, 0.9) !important;
+    font-size: 13px !important;
+    margin: 0;
+    text-align: center;
+}
+
+.settings-icon {
+    width: 60px !important;
+    height: 60px !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.15) !important;
+    border-radius: var(--radius-md) !important;
+    margin-bottom: 4px;
+}
+
+.settings-icon svg {
+    width: 32px !important;
+    height: 32px !important;
+}
+
+.settings-grid-container {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    padding: 20px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.role-modal {
+    background: var(--bg-elevated) !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-lg) !important;
+    padding: var(--spacing-2xl) !important;
+    max-width: 340px !important;
+    box-shadow: var(--shadow-xl) !important;
+}
+
+.modal-overlay {
+    background: rgba(0, 0, 0, 0.65) !important;
+    backdrop-filter: blur(8px) !important;
+}
+
+.report-pending-lock-banner {
+    width: 100%;
+    max-width: min(100%, 220mm);
+    background: rgba(255, 180, 0, 0.15);
+    border: 1px solid rgba(255, 180, 0, 0.45);
+    border-radius: 8px;
+    color: #fbbf24;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+}
+
+.report-approve-later-btn {
+    pointer-events: auto !important;
+    cursor: pointer !important;
+    background: rgba(255, 255, 255, 0.15) !important;
+    color: #fff !important;
+    border: 1px solid var(--glass-border) !important;
+    border-radius: var(--radius-md);
+    padding: 12px 20px;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.empty-state-message {
+    color: var(--text-secondary) !important;
+    font-size: 14px !important;
+    text-align: left;
+    padding: 8px 0 16px 0 !important;
+}
+
+.user-avatar-large {
+    width: 96px !important;
+    height: 96px !important;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: var(--text-primary);
+}
+
+.member-status-btn {
+    flex: 1;
+    font-size: 14px !important;
+    padding: 10px 14px !important;
+    border: none;
+    border-radius: var(--radius-md);
+    font-weight: 600;
+    color: #fff;
+    min-height: 44px;
+}
+
+.nav-item {
+    padding: 12px 10px !important;
+    border-radius: 12px !important;
+    gap: 8px !important;
+    font-size: 16px !important;
+    font-weight: 600 !important;
+    color: white;
+}
+
+.nav-item.active {
+    background: var(--bg-elevated) !important;
+    color: var(--text-primary) !important;
+    box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.sidebar {
+    background: var(--glass-bg) !important;
+    backdrop-filter: blur(24px) !important;
+    width: 108px !important;
+    padding: 16px 0 !important;
+    border-right: 1px solid var(--glass-border) !important;
+}
+
+.app-header {
+    padding: 8px 16px !important;
+    background: var(--bg-secondary) !important;
+    border-bottom: 1px solid var(--glass-border) !important;
+    min-height: 72px !important;
+}
+
+.add-member-container {
+    max-width: 960px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 24px 32px 72px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-sizing: border-box;
+}
+
+.manage-members-container {
+    padding: 16px 20px 20px;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+}
+
+.login-biometric-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    padding: 8px 0;
+}
+
+.biometric-icon {
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: var(--radius-md) !important;
+    background: rgba(255, 255, 255, 0.07) !important;
+    border: 1px solid rgba(255, 255, 255, 0.15) !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.login-biometric-btn span {
+    color: rgba(255, 255, 255, 0.7) !important;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+}
+
+.login-footer-info {
+    margin-top: 8px;
+    font-size: 1.25rem !important;
+    font-weight: 600 !important;
+    line-height: 1.35;
+    color: rgba(209, 213, 219, 0.9) !important;
+    text-align: center;
+}
+
+.login-footer-link {
+    margin-top: 6px;
+    color: #6b7280 !important;
+    font-size: 12px !important;
+}
+
+.field-format-hint {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-muted);
+}
