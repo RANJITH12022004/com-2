@@ -1208,29 +1208,93 @@ def _check_report_approved_for_print_export(report=None, report_id=None, report_
 
 
 def _display_role_label(role_str):
-    """User-facing role in approval lines (stored role Supervisor → Reviewer)."""
+    """User-facing role label (canonical casing; Supervisor → Reviewer)."""
     r = str(role_str or "").strip()
     if not r:
         return r
-    if r.lower() == "supervisor":
+    key = r.lower()
+    if key in ("supervisor", "reviewer"):
         return "Reviewer"
+    if key == "admin":
+        return "Admin"
+    if key == "qa":
+        return "QA"
+    if key == "factory":
+        return "Factory"
+    if key == "user":
+        return "User"
+    if key == "operator":
+        return "Operator"
+    # Normalize ALL-CAPS custom profile-power names (ADMIN → Admin, REV → Rev)
+    if r.isupper() and any(ch.isalpha() for ch in r) and len(r) > 1:
+        return r.capitalize()
     return r
 
 
-PERMISSION_CARD_LABELS = {
-    "perm_test_access": "Test access",
-    "perm_test_report_approve": "Test report approval",
-    "perm_recipe_manage": "Manage recipes",
-    "perm_recipe_approve": "Recipe approval",
-    "perm_profile_admin": "Profile management",
-    "perm_validation_test": "Validation test access",
-    "perm_validation_report_approve": "Validation report approval",
-    "perm_datetime": "Edit date and time",
-    "perm_reports_view": "View and print reports",
-    "perm_audit_view": "View audit trails only",
-    "perm_export_usb": "Export reports and audit (USB)",
-    "perm_export_approve": "Export approval",
-}
+def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity_id=None, entity_name="", extra=None):
+    """Log segregation-of-duties rejection when a user tries to approve their own work."""
+    verified = verified or {}
+    purpose = str(purpose or "approval").strip() or "approval"
+    cur = {}
+    try:
+        cur = data_service.get_current_user() or {}
+    except Exception:
+        cur = {}
+    uname = (
+        verified.get("username")
+        or verified.get("name")
+        or cur.get("username")
+        or "--"
+    )
+    role = verified.get("role") or cur.get("role") or "--"
+    detail = "Approval rejected: self-approval not permitted ({})".format(purpose)
+    if entity_name:
+        detail = "{} | {}".format(detail, entity_name)
+    elif entity_id is not None:
+        detail = "{} | id {}".format(detail, entity_id)
+    payload_extra = {"purpose": purpose, "reason": "self_approval_not_permitted"}
+    if isinstance(extra, dict):
+        payload_extra.update(extra)
+    try:
+        _audit_event(
+            action="Approval rejected",
+            outcome="denied",
+            entity_type=entity_type or purpose,
+            entity_id=entity_id,
+            entity_name=entity_name or purpose,
+            details=detail,
+            target_user=uname,
+            reason="Self-approval not permitted",
+            signature={
+                "mode": "verifier",
+                "username": str(uname or "--"),
+                "role": _display_role_label(role),
+            },
+            extra=payload_extra,
+        )
+    except Exception:
+        try:
+            app.logger.exception("Failed to write self-approval rejection audit")
+        except Exception:
+            pass
+
+
+def _format_user_group_powers_for_audit(group):
+    """Human-readable permission cards granted by a profile-power group."""
+    group = group or {}
+    allow = group.get("allow") if isinstance(group.get("allow"), list) else []
+    labels = []
+    try:
+        if hasattr(rbac_service, "_permission_card_labels"):
+            labels = rbac_service._permission_card_labels([str(x) for x in allow if x])
+        elif hasattr(rbac_service, "PERMISSION_CARD_LABELS"):
+            mapping = getattr(rbac_service, "PERMISSION_CARD_LABELS") or {}
+            labels = [mapping.get(str(x), str(x)) for x in allow if x]
+    except Exception:
+        labels = [str(x) for x in allow if x]
+    if not labels and allow:
+        labels = [str(x) for x in allow if x]
+    return ", ".join(labels) if labels else "none"
 
 
 def _member_permission_card_set(member: dict) -> set:
@@ -2352,6 +2416,13 @@ def approve_report(report_id):
             return jsonify({"ok": False, "error": "Invalid approval state"}), 400
         op_username = _report_operated_by_username(report)
         if op_username and verified_username == op_username and _effective_request_role() != "factory":
+            _audit_self_approval_rejected(
+                "report",
+                verified,
+                entity_type="report",
+                entity_id=report_id,
+                entity_name="report id {}".format(report_id),
+            )
             return jsonify({"ok": False, "error": "Operator cannot approve their own report."}), 403
         verified_name = (verified.get("name") or verified.get("username") or approver_name or "—").strip()
         verified_role = (verified.get("role") or role_header or "").strip()
@@ -3024,7 +3095,10 @@ def create_user_group():
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(created or {}).get("name") or "",
-            details="User group created: {}".format((created or {}).get("name") or group_id),
+            details="User group created: {} | powers: {}".format(
+                (created or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(created),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
@@ -3057,7 +3131,10 @@ def update_user_group(group_id):
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(updated or {}).get("name") or "",
-            details="User group updated: {}".format((updated or {}).get("name") or group_id),
+            details="User group updated: {} | powers: {}".format(
+                (updated or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(updated),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
@@ -3865,14 +3942,12 @@ def approval_verify():
                 exporter_un = _norm_username(cur.get("username") or cur.get("name"))
                 verifier_un = _norm_username(verifier.get("username") or username)
                 if exporter_un and verifier_un and exporter_un == verifier_un:
-                    _audit_event(
-                        action="Approval verification",
-                        outcome="denied",
-                        entity_type="verification",
-                        entity_name=purpose,
-                        details="Exporter cannot approve their own export",
-                        target_user=verifier.get("username") or username,
-                        extra={"purpose": purpose, "method": method},
+                    _audit_self_approval_rejected(
+                        "export",
+                        verifier,
+                        entity_type="export",
+                        entity_name="USB export",
+                        extra={"method": method},
                     )
                     return jsonify({
                         "ok": False,
@@ -4062,6 +4137,12 @@ def _require_export_usb_and_verification_json():
         exporter_un = _norm_username(cur.get("username") or cur.get("name"))
         verifier_un = _norm_username((_verified or {}).get("username") or (_verified or {}).get("name"))
         if exporter_un and verifier_un and exporter_un == verifier_un:
+            _audit_self_approval_rejected(
+                "export",
+                _verified,
+                entity_type="export",
+                entity_name="USB export",
+            )
             return (
                 jsonify({
                     "success": False,
@@ -6026,25 +6107,38 @@ def biometric_enroll_capture():
         if step not in (1, 2):
             return jsonify({"ok": False, "error": "step must be 1 or 2"}), 400
         member = data_service.get_member_by_username(username)
-        if not member:
+        draft_enroll = bool(payload.get("draftEnroll")) and not member
+        if not member and not draft_enroll:
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
-        status = str(member.get("status") or "active").strip().lower()
-        if status != "active":
-            return jsonify({"ok": False, "error": "Member account is not active"}), 403
-        before_member = dict(member)
+        if member:
+            status = str(member.get("status") or "active").strip().lower()
+            if status != "active":
+                return jsonify({"ok": False, "error": "Member account is not active"}), 403
+            before_member = dict(member)
+        else:
+            before_member = {}
         timeout_sec = float(payload.get("captureTimeoutSec") or BIOMETRIC_ENROLL_TIMEOUT_SEC)
 
         if step == 1:
-            template_id_raw = payload.get("templateId")
-            if template_id_raw is None:
-                template_id = data_service.get_next_fingerprint_template_id()
-            else:
-                template_id = int(template_id_raw)
+            try:
+                if member and hasattr(data_service, "resolve_enroll_template_id"):
+                    template_id = data_service.resolve_enroll_template_id(member, payload.get("templateId"))
+                elif payload.get("templateId") is not None:
+                    template_id = int(payload.get("templateId"))
+                else:
+                    template_id = data_service.get_next_fingerprint_template_id()
+            except ValueError as ve:
+                return jsonify({"ok": False, "error": str(ve)}), 400
             captured = biometric_service.capture_enroll_finger(0x01, timeout_sec=timeout_sec)
             if not captured.get("ok"):
                 _clear_enroll_session(username)
                 return jsonify(captured), 400
-            _set_enroll_session(username, {"templateId": template_id, "step1Done": True, "startedAt": int(time.time())})
+            _set_enroll_session(username, {
+                "templateId": template_id,
+                "step1Done": True,
+                "startedAt": int(time.time()),
+                "draftEnroll": bool(draft_enroll),
+            })
             return jsonify({
                 "ok": True,
                 "step": 1,
@@ -6067,21 +6161,53 @@ def biometric_enroll_capture():
             _clear_enroll_session(username)
             return jsonify(captured), 400
 
+        # When replacing an existing linked template on a real member, delete the old slot after success.
+        old_template_id = before_member.get("fingerprintTemplateId") if member else None
+        try:
+            old_tid = int(old_template_id) if old_template_id is not None else None
+        except (TypeError, ValueError):
+            old_tid = None
+
         finalized = biometric_service.finalize_enroll(template_id)
         _clear_enroll_session(username)
         if not finalized.get("ok"):
-            _audit_event(
-                action="Biometric enroll",
-                outcome="failed",
-                entity_type="member",
-                entity_id=member.get("id"),
-                entity_name=username,
-                details=finalized.get("error") or "Unknown error",
-                target_user=username,
-                before=before_member,
-                extra={"templateId": template_id},
-            )
+            if member:
+                _audit_event(
+                    action="Biometric enroll",
+                    outcome="failed",
+                    entity_type="member",
+                    entity_id=member.get("id"),
+                    entity_name=username,
+                    details=finalized.get("error") or "Unknown error",
+                    target_user=username,
+                    before=before_member,
+                    extra={"templateId": template_id},
+                )
             return jsonify(finalized), 400
+
+        # Create-member flow: fingerprint is captured before the profile exists.
+        # Keep template pending and let commitPendingNewMemberDraft link it on save.
+        if draft_enroll or not member:
+            _set_enroll_session(username, {
+                "templateId": template_id,
+                "pendingLink": True,
+                "draftEnroll": True,
+                "finishedAt": int(time.time()),
+            })
+            return jsonify({
+                "ok": True,
+                "step": 2,
+                "templateId": template_id,
+                "linked": False,
+                "pendingLink": True,
+                "message": "Fingerprint captured. Complete profile save to link it.",
+            }), 200
+
+        if old_tid is not None and old_tid != int(template_id):
+            try:
+                biometric_service.delete_template(old_tid)
+            except Exception:
+                pass
 
         previous_owner = data_service.get_member_by_fingerprint_template(template_id)
         if previous_owner and previous_owner.get("id") != member.get("id"):
@@ -6117,21 +6243,30 @@ def biometric_enroll_capture():
     except Exception as e:
         app.logger.exception("Error during biometric enroll capture")
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
 @app.route("/api/biometric/enroll/cancel", methods=["POST"])
 def biometric_enroll_cancel():
     try:
+        # Stop sensor GenImg polling immediately (same as UI Cancel during login/verify).
+        try:
+            if hasattr(biometric_service, "request_cancel"):
+                biometric_service.request_cancel()
+        except Exception:
+            pass
         payload = request.get_json(force=True, silent=True) or {}
         username = str(payload.get("username") or "").strip()
         if username:
+            session = _get_enroll_session(username)
+            tid = session.get("templateId")
+            if session.get("pendingLink") or session.get("draftEnroll"):
+                try:
+                    if tid is not None:
+                        biometric_service.delete_template(int(tid))
+                except Exception:
+                    pass
             _clear_enroll_session(username)
-        biometric_service.request_cancel()
-        return jsonify({"ok": True}), 200
+        return jsonify({"ok": True, "cancelled": True}), 200
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
-
-
 @app.route("/api/biometric/cancel", methods=["POST"])
 def biometric_cancel():
     try:

@@ -1147,9 +1147,7 @@ def _append_calibration_report_details(
             lines.extend(["", "REMARKS:", str(remarks), ""])
         else:
             lines.extend(["", "REMARKS", dash if dash else ""])
-            _append_two_column_pairs(
-                lines, [("Remarks", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width
-            )
+            lines.append("Remarks: " + str(remarks))
             lines.append("")
 
 
@@ -1415,7 +1413,7 @@ def _append_validation_report_details(
             lines.extend(["", "REMARKS:", str(remarks), ""])
         else:
             lines.extend(["", "REMARKS", dash if dash else ""])
-            _append_two_column_pairs(lines, [("Remarks", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width)
+            lines.append("Remarks: " + str(remarks))
             lines.append("")
 
 
@@ -1620,7 +1618,7 @@ def _append_test_report_details(lines: list, td: Dict[str, Any], report_data: Di
             lines.extend(["", "REMARKS:", str(remarks), ""])
         else:
             lines.extend(["", "REMARKS", dash if dash else ""])
-            _append_two_column_pairs(lines, [("Comments", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width)
+            lines.append("Comments: " + str(remarks))
             lines.append("")
 
 

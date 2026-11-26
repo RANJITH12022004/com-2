@@ -1198,13 +1198,94 @@ def _check_report_approved_for_print_export(report=None, report_id=None, report_
 
 
 def _display_role_label(role_str):
-    """Map legacy Supervisor→Reviewer; pass through User Group names unchanged."""
+    """User-facing role label (canonical casing; Supervisor → Reviewer)."""
     r = str(role_str or "").strip()
     if not r:
-        return "--"
-    if r.lower() == "supervisor":
+        return r
+    key = r.lower()
+    if key in ("supervisor", "reviewer"):
         return "Reviewer"
+    if key == "admin":
+        return "Admin"
+    if key == "qa":
+        return "QA"
+    if key == "factory":
+        return "Factory"
+    if key == "user":
+        return "User"
+    if key == "operator":
+        return "Operator"
+    # Normalize ALL-CAPS custom profile-power names (ADMIN → Admin, REV → Rev)
+    if r.isupper() and any(ch.isalpha() for ch in r) and len(r) > 1:
+        return r.capitalize()
     return r
+
+
+def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity_id=None, entity_name="", extra=None):
+    """Log segregation-of-duties rejection when a user tries to approve their own work."""
+    verified = verified or {}
+    purpose = str(purpose or "approval").strip() or "approval"
+    cur = {}
+    try:
+        cur = data_service.get_current_user() or {}
+    except Exception:
+        cur = {}
+    uname = (
+        verified.get("username")
+        or verified.get("name")
+        or cur.get("username")
+        or "--"
+    )
+    role = verified.get("role") or cur.get("role") or "--"
+    detail = "Approval rejected: self-approval not permitted ({})".format(purpose)
+    if entity_name:
+        detail = "{} | {}".format(detail, entity_name)
+    elif entity_id is not None:
+        detail = "{} | id {}".format(detail, entity_id)
+    payload_extra = {"purpose": purpose, "reason": "self_approval_not_permitted"}
+    if isinstance(extra, dict):
+        payload_extra.update(extra)
+    try:
+        _audit_event(
+            action="Approval rejected",
+            outcome="denied",
+            entity_type=entity_type or purpose,
+            entity_id=entity_id,
+            entity_name=entity_name or purpose,
+            details=detail,
+            target_user=uname,
+            reason="Self-approval not permitted",
+            signature={
+                "mode": "verifier",
+                "username": str(uname or "--"),
+                "role": _display_role_label(role),
+            },
+            extra=payload_extra,
+        )
+    except Exception:
+        try:
+            app.logger.exception("Failed to write self-approval rejection audit")
+        except Exception:
+            pass
+
+
+def _format_user_group_powers_for_audit(group):
+    """Human-readable permission cards granted by a profile-power group."""
+    group = group or {}
+    allow = group.get("allow") if isinstance(group.get("allow"), list) else []
+    labels = []
+    try:
+        if hasattr(rbac_service, "_permission_card_labels"):
+            labels = rbac_service._permission_card_labels([str(x) for x in allow if x])
+        elif hasattr(rbac_service, "PERMISSION_CARD_LABELS"):
+            mapping = getattr(rbac_service, "PERMISSION_CARD_LABELS") or {}
+            labels = [mapping.get(str(x), str(x)) for x in allow if x]
+    except Exception:
+        labels = [str(x) for x in allow if x]
+    if not labels and allow:
+        labels = [str(x) for x in allow if x]
+    return ", ".join(labels) if labels else "none"
+
 
 def _member_permission_card_set(member: dict) -> set:
     raw = (member or {}).get("featureOverrides") or {}
@@ -2291,6 +2372,13 @@ def approve_report(report_id):
             return jsonify({"ok": False, "error": "Invalid approval state"}), 400
         op_username = _report_operated_by_username(report)
         if op_username and verified_username == op_username and _effective_request_role() != "factory":
+            _audit_self_approval_rejected(
+                "report",
+                verified,
+                entity_type="report",
+                entity_id=report_id,
+                entity_name="report id {}".format(report_id),
+            )
             return jsonify({"ok": False, "error": "Operator cannot approve their own report."}), 403
         verified_name = (verified.get("name") or verified.get("username") or approver_name or "—").strip()
         verified_role = (verified.get("role") or role_header or "").strip()
@@ -2983,7 +3071,10 @@ def create_user_group():
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(created or {}).get("name") or "",
-            details="User group created: {}".format((created or {}).get("name") or group_id),
+            details="User group created: {} | powers: {}".format(
+                (created or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(created),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
@@ -3016,7 +3107,10 @@ def update_user_group(group_id):
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(updated or {}).get("name") or "",
-            details="User group updated: {}".format((updated or {}).get("name") or group_id),
+            details="User group updated: {} | powers: {}".format(
+                (updated or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(updated),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
@@ -3797,14 +3891,12 @@ def approval_verify():
                 exporter_un = _norm_username(cur.get("username") or cur.get("name"))
                 verifier_un = _norm_username(verifier.get("username") or username)
                 if exporter_un and verifier_un and exporter_un == verifier_un:
-                    _audit_event(
-                        action="Approval verification",
-                        outcome="denied",
-                        entity_type="verification",
-                        entity_name=purpose,
-                        details="Exporter cannot approve their own export",
-                        target_user=verifier.get("username") or username,
-                        extra={"purpose": purpose, "method": method},
+                    _audit_self_approval_rejected(
+                        "export",
+                        verifier,
+                        entity_type="export",
+                        entity_name="USB export",
+                        extra={"method": method},
                     )
                     return jsonify({
                         "ok": False,
@@ -4004,6 +4096,12 @@ def _require_export_usb_and_verification_json():
         exporter_un = _norm_username(cur.get("username") or cur.get("name"))
         verifier_un = _norm_username((_verified or {}).get("username") or (_verified or {}).get("name"))
         if exporter_un and verifier_un and exporter_un == verifier_un:
+            _audit_self_approval_rejected(
+                "export",
+                _verified,
+                entity_type="export",
+                entity_name="USB export",
+            )
             return (
                 jsonify({
                     "success": False,

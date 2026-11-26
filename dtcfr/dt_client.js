@@ -1306,7 +1306,23 @@
     go('home');
     var recipeName = DT.loadCtx.recipe.productName || DT.loadCtx.recipe.name || 'Recipe';
     openBeakerSelect('load', 'Select beaker for “' + recipeName + '”');
+  }
+
+  window.dtConfirmLoadRecipe = function () {
+    var batchEl = document.getElementById('dt-load-batch');
+    var basketEl = document.getElementById('dt-load-basket');
+    var batch = batchEl ? String(batchEl.value || '').trim() : '';
+    if (!batch) { toast('Please enter a batch number', 'error'); return; }
+    var recipe = (DT.loadCtx && DT.loadCtx.recipe) ? DT.loadCtx.recipe : window.pendingRecipeToLoad;
+    if (!recipe) { toast('No recipe selected', 'error'); return; }
+    var basket = basketEl ? String(basketEl.value || '1') : '1';
+    DT.loadCtx = { recipe: recipe, batch: batch, beaker: null };
+    DT.beakerPickPurpose = 'load';
+    DT.beakerPick = basket;
+    window.dtConfirmBeakerSelect();
   };
+
+;
 
   // AR number removed for DT-CFR
   window.dtCloseArModal = function () {};

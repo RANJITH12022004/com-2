@@ -1000,7 +1000,7 @@ def _append_validation_report_details(
             lines.extend(["", "REMARKS:", str(remarks), ""])
         else:
             lines.extend(["", "REMARKS", dash if dash else ""])
-            _append_two_column_pairs(lines, [("Remarks", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width)
+            lines.append("Remarks: " + str(remarks))
             lines.append("")
 
 

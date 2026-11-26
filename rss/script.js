@@ -179,8 +179,19 @@ function resolveRecipeTimeSeconds(recipe) {
 
 function displayRoleLabel(role) {
     var r = String(role || '').trim();
-    if (String(r).toLowerCase() === 'supervisor') return 'Reviewer';
-    return r || '--';
+    if (!r) return '--';
+    var key = r.toLowerCase();
+    if (key === 'supervisor' || key === 'reviewer') return 'Reviewer';
+    if (key === 'admin') return 'Admin';
+    if (key === 'qa') return 'QA';
+    if (key === 'factory') return 'Factory';
+    if (key === 'user') return 'User';
+    if (key === 'operator') return 'Operator';
+    // Normalize ALL-CAPS custom profile-power names (e.g. ADMIN → Admin, REV → Rev)
+    if (r === r.toUpperCase() && /[A-Z]/.test(r) && r.length > 1) {
+        return r.charAt(0).toUpperCase() + r.slice(1).toLowerCase();
+    }
+    return r;
 }
 
 /** Approved-by line may contain "(supervisor)" from stored reports — show as Reviewer. */
@@ -3385,12 +3396,17 @@ function _delayMs(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-function _biometricEnrollCaptureStep(username, step) {
+function _biometricEnrollCaptureStep(username, step, opts) {
+    opts = opts || {};
+    var body = { username: username, step: step };
+    if (opts.draftEnroll) body.draftEnroll = true;
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
-        body: { username: username, step: step }
+        body: body
     });
 }
+
+
 
 function enrollMemberBiometric() {
     if (!biometricEnabledSetting) {
@@ -3405,6 +3421,10 @@ function enrollMemberBiometric() {
     _biometricEnrollUsername = username;
     _biometricEnrollCancelled = false;
 
+    var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
+    var useDraftEnroll = hasCreateDraft;
+    var ensureMember = Promise.resolve(null);
+
     showBiometricEnrollUi({
         enrollMode: true,
         title: 'Register Fingerprint — Scan 1 of 2',
@@ -3415,7 +3435,7 @@ function enrollMemberBiometric() {
         scanning: true
     });
 
-    _biometricEnrollCaptureStep(username, 1).then(function (data) {
+    _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data || !data.ok) {
             hideBiometricProgressOverlay();
@@ -3443,7 +3463,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2);
+        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data) return;
@@ -5726,6 +5746,8 @@ function disableUserGroup(id) {
     });
 }
 function applySelectedUserGroupToMemberForm() {
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+
     var sel = document.getElementById('add-member-user-group');
     var panel = document.getElementById('add-member-permissions-panel');
     if (!sel || !sel.value) {
@@ -5754,26 +5776,101 @@ function applySelectedUserGroupToMemberForm() {
         panel.setAttribute('aria-hidden', 'false');
     }
 }
+
+function _selectedUserGroupMeta() {
+    var sel = document.getElementById('add-member-user-group');
+    if (!sel || !String(sel.value || '').trim()) return null;
+    var g = (_userGroupsCache || []).find(function (x) { return String(x.id) === String(sel.value); });
+    if (!g) return null;
+    return {
+        id: g.id,
+        name: g.name || ('Group ' + g.id),
+        allow: (g.allow || []).slice(),
+        deny: (g.deny || []).slice()
+    };
+}
+
+function selectMemberUserGroup(groupId) {
+    var sel = document.getElementById('add-member-user-group');
+    if (sel) sel.value = String(groupId == null ? '' : groupId);
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
+}
+
+function _syncUserGroupPowerButtonSelection() {
+    var sel = document.getElementById('add-member-user-group');
+    var grid = document.getElementById('add-member-user-group-buttons');
+    if (!grid) return;
+    var cur = sel ? String(sel.value || '') : '';
+    var buttons = grid.querySelectorAll('.profile-power-btn');
+    for (var i = 0; i < buttons.length; i++) {
+        var btn = buttons[i];
+        btn.classList.toggle('is-selected', String(btn.getAttribute('data-group-id') || '') === cur);
+    }
+}
+
+function _renderUserGroupPowerButtons(preferredId) {
+    var sel = document.getElementById('add-member-user-group');
+    var grid = document.getElementById('add-member-user-group-buttons');
+    if (!grid) return;
+    grid.innerHTML = '';
+    var groups = _userGroupsCache || [];
+    if (!groups.length) {
+        grid.innerHTML = '<div class="profile-power-empty">No active profile powers yet. Create one in Settings → Profile Powers.</div>';
+        if (sel) sel.value = '';
+        return;
+    }
+    groups.forEach(function (g) {
+        if (!g) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'profile-power-btn';
+        btn.setAttribute('data-group-id', String(g.id));
+        btn.textContent = g.name || ('Group ' + g.id);
+        btn.addEventListener('click', function () {
+            if (typeof selectMemberUserGroup === 'function') selectMemberUserGroup(g.id);
+        });
+        grid.appendChild(btn);
+    });
+    var pick = (preferredId != null && preferredId !== '') ? String(preferredId) : (sel ? String(sel.value || '') : '');
+    if (sel) sel.value = pick;
+    _syncUserGroupPowerButtonSelection();
+}
+
 function _loadUserGroupsIntoMemberForm(preferredId) {
     var sel = document.getElementById('add-member-user-group');
     if (!sel) return Promise.resolve();
     return apiRequest(API_BASE + '/api/data/user-groups?status=active', { method: 'GET' })
         .then(function (data) {
             _userGroupsCache = (data && data.groups && Array.isArray(data.groups)) ? data.groups : [];
-            sel.innerHTML = '<option value="">— Select profile power —</option>';
-            _userGroupsCache.forEach(function (g) {
-                var opt = document.createElement('option');
-                opt.value = String(g.id);
-                opt.textContent = g.name || ('Group ' + g.id);
-                sel.appendChild(opt);
-            });
+            var pick = '';
             if (preferredId != null && preferredId !== '') {
-                sel.value = String(preferredId);
+                pick = String(preferredId);
             } else if (typeof editingMemberId !== 'undefined' && editingMemberId != null) {
-                // leave blank until caller sets; do not restore stale create selection
-                sel.value = '';
+                pick = '';
             } else {
-                sel.value = '';
+                pick = '';
+            }
+            var grid = document.getElementById('add-member-user-group-buttons');
+            if (grid) {
+                if (sel.tagName === 'SELECT') {
+                    // replaced by hidden input in HTML; keep defensive path
+                }
+                sel.value = pick;
+                if (typeof _renderUserGroupPowerButtons === 'function') {
+                    _renderUserGroupPowerButtons(pick);
+                }
+            } else if (sel.tagName === 'SELECT') {
+                sel.innerHTML = '<option value="">— Select profile power —</option>';
+                _userGroupsCache.forEach(function (g) {
+                    var opt = document.createElement('option');
+                    opt.value = String(g.id);
+                    opt.textContent = g.name || ('Group ' + g.id);
+                    sel.appendChild(opt);
+                });
+                sel.value = pick;
+            } else {
+                sel.value = pick;
             }
             if (typeof applySelectedUserGroupToMemberForm === 'function') {
                 applySelectedUserGroupToMemberForm();
@@ -5781,6 +5878,7 @@ function _loadUserGroupsIntoMemberForm(preferredId) {
         })
         .catch(function () { /* non-fatal */ });
 }
+
 function discardPendingEnableMemberDraft() {
     _pendingEnableMemberDraft = null;
     window._pendingEnableMemberDraft = null;
@@ -10317,6 +10415,11 @@ function _clearAddMemberForm() {
     if (typeof selectRole === 'function') selectRole('User');
     _addMemberFeatureOverrides = { allow: [], deny: [] };
     _setAddMemberPageMode(false, false);
+
+    var gsel = document.getElementById('add-member-user-group');
+    if (gsel) gsel.value = '';
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
 }
 
 function openAddMember() {
@@ -11071,6 +11174,25 @@ function initKioskShellAfterLoad() {
     });
     if (typeof applyRecipeModeToFields === 'function') applyRecipeModeToFields();
     if (typeof applyQuickRecipeModeToFields === 'function') applyQuickRecipeModeToFields();
+}
+
+// --- procedure modal handlers ---
+var _procedureCallback = null;
+
+function closeProcedureModal() {
+    if (typeof _procedureCallback !== 'undefined') {
+        _procedureCallback = null;
+    } else {
+        window._procedureCallback = null;
+    }
+    var modal = document.getElementById('procedure-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function confirmProcedureModal() {
+    var cb = (typeof _procedureCallback !== 'undefined') ? _procedureCallback : window._procedureCallback;
+    if (typeof cb === 'function') cb();
+    closeProcedureModal();
 }
 
 document.addEventListener('DOMContentLoaded', function () {

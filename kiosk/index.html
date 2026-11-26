@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="base.css">
     <link rel="stylesheet" href="layout.css?v=20261021a">
     <link rel="stylesheet" href="components.css?v=20261107u">
-    <link rel="stylesheet" href="styles.css?v=20261107u">
+    <link rel="stylesheet" href="styles.css?v=20261107ub">
 </head>
 
 <body>
@@ -953,11 +953,6 @@
                             <label>Role</label>
                             <select id="audit-filter-role">
                                 <option value="">All</option>
-                                <option value="Admin">Admin</option>
-                                <option value="Supervisor">Reviewer</option>
-                                <option value="QA">QA</option>
-                                <option value="">User</option>
-                                <option value="--">--</option>
                             </select>
                             <label>Action</label>
                             <select id="audit-filter-action"><option value="">All</option></select>
@@ -1679,12 +1674,15 @@
                         <div class="role-modal">
                             <h3 id="role-modal-title">Change Role</h3>
                             <p id="role-modal-current">Current Role: User</p>
-                            <div class="role-modal-buttons">
-                                <button class="btn-role-select btn-role-admin" onclick="confirmRoleChange('Admin')">Admin</button>
-                                <button class="btn-role-select btn-role-supervisor" onclick="confirmRoleChange('Supervisor')">Reviewer</button>
-                                <button class="btn-role-select btn-role-qa" onclick="confirmRoleChange('QA')">QA</button>
-                                <button class="btn-role-select btn-role-user" onclick="confirmRoleChange('User')">User</button>
-                                <button class="btn-role-select btn-role-cancel" onclick="closeRoleModal()">Cancel</button>
+                            <div class="role-modal-buttons" style="flex-direction:column;align-items:stretch;gap:10px;">
+                                <label for="role-modal-user-group" style="text-align:left;">Profile Power</label>
+                                <select id="role-modal-user-group" class="input-field">
+                                    <option value="">— Select profile power —</option>
+                                </select>
+                                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">
+                                    <button type="button" class="btn-role-select btn-role-cancel" onclick="closeRoleModal()">Cancel</button>
+                                    <button type="button" class="btn btn-primary" onclick="if (typeof confirmRoleChangeFromGroup === 'function') confirmRoleChangeFromGroup();">Save</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -1804,22 +1802,15 @@
                             </div>
                         </div>
 
-                        <div class="role-selection-container">
+                        <div class="role-selection-container" id="add-member-role-selection" style="display:none;">
                             <label>Role</label>
-                            <div class="role-options">
-                                <button type="button" class="role-btn active" data-role="User" onclick="selectRole('User')">User</button>
-                                <button type="button" class="role-btn" data-role="Supervisor" onclick="selectRole('Supervisor')">Reviewer</button>
-                                <button type="button" class="role-btn" data-role="QA" onclick="selectRole('QA')">QA</button>
-                                <button type="button" class="role-btn" data-role="Admin" onclick="selectRole('Admin')">Admin</button>
-                            </div>
                             <input type="hidden" id="selected-role" value="">
                         </div>
 
                         <div class="form-group full-width" id="add-member-user-group-wrap" style="margin: 12px 0;">
                             <label for="add-member-user-group">Profile Power <span style="color:#b91c1c;">*</span></label>
-                            <select id="add-member-user-group" class="input-field" onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
-                                <option value="">— Select profile power —</option>
-                            </select>
+                            <input type="hidden" id="add-member-user-group" value="" required>
+                            <div id="add-member-user-group-buttons" class="profile-power-btn-grid" role="group" aria-label="Profile powers"></div>
                         </div>
 
                         <div id="add-member-permissions-panel" class="permissions-panel is-hidden">
@@ -2070,7 +2061,7 @@
                     </div>
                 </div>
 
-                <div class="page" id="page-manage-user-groups">
+                                <div class="page" id="page-manage-user-groups">
                     <div class="manage-recipes-container">
                         <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
                             <h2 class="section-title" style="margin:0;">Manage Profile Powers</h2>
@@ -2081,7 +2072,7 @@
                             </div>
                         </div>
                         <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
-                        <table id="user-groups-table" class="members-table" style="width:100%;">
+<table id="user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -2100,7 +2091,7 @@
                         <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
                             <h2 class="section-title" style="margin:0;">Disabled Profile Powers</h2>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                <button class="btn member-status-btn" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-active" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
                                 <button class="btn member-status-btn member-status-btn-disabled member-status-btn-current" disabled>Disabled Groups</button>
                             </div>
                         </div>
@@ -2118,21 +2109,21 @@
                     </div>
                 </div>
 
-<div class="page" id="page-edit-user-group">
+                <div class="page" id="page-edit-user-group">
                     <div class="add-member-container">
-                        <h2 class="section-title" id="user-group-page-title">Create Profile Power</h2>
+                        <h2 class="section-title" id="user-group-page-title">Create User Group</h2>
                         <div class="add-member-form form-grid">
                             <div class="form-group full-width">
                                 <label for="user-group-name">Group Name</label>
                                 <input type="text" id="user-group-name" class="input-field"
-                                    placeholder="e.g. Reviewer Pack"
+                                    placeholder="e.g. Operator Pack"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                         </div>
                         <div class="permissions-panel" style="margin-top:16px;">
                             <div class="permissions-panel-header">
                                 <label>Group functionalities</label>
-                                <span class="permissions-panel-subtitle">Select the permissions this profile power grants.</span>
+                                <span class="permissions-panel-subtitle">Select the permissions this group grants.</span>
                             </div>
                             <div id="user-group-permission-cards-grid" class="permission-cards-grid"></div>
                         </div>
@@ -2417,7 +2408,7 @@
     <script src="approval_biometric.js?v=20261016a"></script>
     <script src="validation.js?v=20260727c"></script>
     <script src="script.js?v=20261016a"></script>
-    <script src="profile_compliance.js?v=20261016a"></script>
+    <script src="profile_compliance.js?v=20261017ab2"></script>
 </body>
 
 </html>

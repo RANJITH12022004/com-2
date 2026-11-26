@@ -148,8 +148,19 @@ function resolveRecipeTimeSeconds(recipe) {
 
 function displayRoleLabel(role) {
     var r = String(role || '').trim();
-    if (String(r).toLowerCase() === 'supervisor') return 'Reviewer';
-    return r || '--';
+    if (!r) return '--';
+    var key = r.toLowerCase();
+    if (key === 'supervisor' || key === 'reviewer') return 'Reviewer';
+    if (key === 'admin') return 'Admin';
+    if (key === 'qa') return 'QA';
+    if (key === 'factory') return 'Factory';
+    if (key === 'user') return 'User';
+    if (key === 'operator') return 'Operator';
+    // Normalize ALL-CAPS custom profile-power names (e.g. ADMIN → Admin, REV → Rev)
+    if (r === r.toUpperCase() && /[A-Z]/.test(r) && r.length > 1) {
+        return r.charAt(0).toUpperCase() + r.slice(1).toLowerCase();
+    }
+    return r;
 }
 
 /** Approved-by line may contain "(supervisor)" from stored reports — show as Reviewer. */
@@ -9585,26 +9596,101 @@ function disableUserGroup(id) {
 }
 
 
+
+function _selectedUserGroupMeta() {
+    var sel = document.getElementById('add-member-user-group');
+    if (!sel || !String(sel.value || '').trim()) return null;
+    var g = (_userGroupsCache || []).find(function (x) { return String(x.id) === String(sel.value); });
+    if (!g) return null;
+    return {
+        id: g.id,
+        name: g.name || ('Group ' + g.id),
+        allow: (g.allow || []).slice(),
+        deny: (g.deny || []).slice()
+    };
+}
+
+function selectMemberUserGroup(groupId) {
+    var sel = document.getElementById('add-member-user-group');
+    if (sel) sel.value = String(groupId == null ? '' : groupId);
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
+}
+
+function _syncUserGroupPowerButtonSelection() {
+    var sel = document.getElementById('add-member-user-group');
+    var grid = document.getElementById('add-member-user-group-buttons');
+    if (!grid) return;
+    var cur = sel ? String(sel.value || '') : '';
+    var buttons = grid.querySelectorAll('.profile-power-btn');
+    for (var i = 0; i < buttons.length; i++) {
+        var btn = buttons[i];
+        btn.classList.toggle('is-selected', String(btn.getAttribute('data-group-id') || '') === cur);
+    }
+}
+
+function _renderUserGroupPowerButtons(preferredId) {
+    var sel = document.getElementById('add-member-user-group');
+    var grid = document.getElementById('add-member-user-group-buttons');
+    if (!grid) return;
+    grid.innerHTML = '';
+    var groups = _userGroupsCache || [];
+    if (!groups.length) {
+        grid.innerHTML = '<div class="profile-power-empty">No active profile powers yet. Create one in Settings → Profile Powers.</div>';
+        if (sel) sel.value = '';
+        return;
+    }
+    groups.forEach(function (g) {
+        if (!g) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'profile-power-btn';
+        btn.setAttribute('data-group-id', String(g.id));
+        btn.textContent = g.name || ('Group ' + g.id);
+        btn.addEventListener('click', function () {
+            if (typeof selectMemberUserGroup === 'function') selectMemberUserGroup(g.id);
+        });
+        grid.appendChild(btn);
+    });
+    var pick = (preferredId != null && preferredId !== '') ? String(preferredId) : (sel ? String(sel.value || '') : '');
+    if (sel) sel.value = pick;
+    _syncUserGroupPowerButtonSelection();
+}
+
 function _loadUserGroupsIntoMemberForm(preferredId) {
     var sel = document.getElementById('add-member-user-group');
     if (!sel) return Promise.resolve();
     return apiRequest(API_BASE + '/api/data/user-groups?status=active', { method: 'GET' })
         .then(function (data) {
             _userGroupsCache = (data && data.groups && Array.isArray(data.groups)) ? data.groups : [];
-            sel.innerHTML = '<option value="">— Select profile power —</option>';
-            _userGroupsCache.forEach(function (g) {
-                var opt = document.createElement('option');
-                opt.value = String(g.id);
-                opt.textContent = g.name || ('Group ' + g.id);
-                sel.appendChild(opt);
-            });
+            var pick = '';
             if (preferredId != null && preferredId !== '') {
-                sel.value = String(preferredId);
+                pick = String(preferredId);
             } else if (typeof editingMemberId !== 'undefined' && editingMemberId != null) {
-                // leave blank until caller sets; do not restore stale create selection
-                sel.value = '';
+                pick = '';
             } else {
-                sel.value = '';
+                pick = '';
+            }
+            var grid = document.getElementById('add-member-user-group-buttons');
+            if (grid) {
+                if (sel.tagName === 'SELECT') {
+                    // replaced by hidden input in HTML; keep defensive path
+                }
+                sel.value = pick;
+                if (typeof _renderUserGroupPowerButtons === 'function') {
+                    _renderUserGroupPowerButtons(pick);
+                }
+            } else if (sel.tagName === 'SELECT') {
+                sel.innerHTML = '<option value="">— Select profile power —</option>';
+                _userGroupsCache.forEach(function (g) {
+                    var opt = document.createElement('option');
+                    opt.value = String(g.id);
+                    opt.textContent = g.name || ('Group ' + g.id);
+                    sel.appendChild(opt);
+                });
+                sel.value = pick;
+            } else {
+                sel.value = pick;
             }
             if (typeof applySelectedUserGroupToMemberForm === 'function') {
                 applySelectedUserGroupToMemberForm();
@@ -9612,7 +9698,6 @@ function _loadUserGroupsIntoMemberForm(preferredId) {
         })
         .catch(function () { /* non-fatal */ });
 }
-
 
 function openAddMember() {
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
@@ -9697,6 +9782,8 @@ function backToMemberAfterBiometric() {
 
 
 function applySelectedUserGroupToMemberForm() {
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+
     var sel = document.getElementById('add-member-user-group');
     var panel = document.getElementById('add-member-permissions-panel');
     if (!sel || !sel.value) {
@@ -10257,6 +10344,8 @@ function _clearAddMemberForm() {
     _setAddMemberPageMode(false, false);
     var gsel = document.getElementById('add-member-user-group');
     if (gsel) gsel.value = '';
+    if (typeof _syncUserGroupPowerButtonSelection === 'function') _syncUserGroupPowerButtonSelection();
+    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
     _addMemberFeatureOverrides = { allow: [], deny: [] };
 }
 
@@ -10398,6 +10487,293 @@ function openDatePickerForEditDate() {
     } else {
         hiddenInput.click();
     }
+}
+
+// --- restored factory / IP configure handlers ---
+function _escapeIpConfigureText(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function _renderIpConfigureList(payload) {
+    var listEl = document.getElementById('ip-configure-list');
+    if (!listEl) return;
+    if (!payload || payload.ok === false) {
+        var errMsg = (payload && (payload.error || payload.message)) ? (payload.error || payload.message) : 'Could not load network information.';
+        listEl.innerHTML = '<div class="ip-configure-error">' + _escapeIpConfigureText(errMsg) + '</div>';
+        return;
+    }
+    var wlan = payload.wlan != null && payload.wlan !== '' ? String(payload.wlan) : null;
+    var lan = payload.lan != null && payload.lan !== '' ? String(payload.lan) : null;
+    if (!wlan && !lan) {
+        listEl.innerHTML = '<div class="ip-configure-empty">No IP address found. Check that this device is connected to the LAN or WLAN.</div>';
+        return;
+    }
+    var rows = [
+        { label: 'WLAN', address: wlan || '—' },
+        { label: 'LAN', address: lan || '—' }
+    ];
+    var html = '';
+    rows.forEach(function (row) {
+        html += '<div class="ip-configure-row">' +
+            '<span class="ip-configure-iface">' + _escapeIpConfigureText(row.label) + '</span>' +
+            '<span class="ip-configure-address">' + _escapeIpConfigureText(row.address) + '</span>' +
+            '</div>';
+    });
+    listEl.innerHTML = html;
+}
+
+function refreshIpConfigureAddresses() {
+    var listEl = document.getElementById('ip-configure-list');
+    var refreshBtn = document.querySelector('.btn-refresh-ip-configure');
+    if (listEl) {
+        listEl.innerHTML = '<div class="ip-configure-loading">Loading addresses…</div>';
+    }
+    if (refreshBtn) refreshBtn.disabled = true;
+    fetch((API_BASE || '') + '/api/system/network-addresses')
+        .then(function (res) {
+            return res.json().catch(function () { return { ok: false, error: 'Invalid response from server.' }; })
+                .then(function (data) {
+                    if (!res.ok && data && !data.error) {
+                        data.ok = false;
+                        data.error = data.error || ('Request failed (' + res.status + ').');
+                    }
+                    return data;
+                });
+        })
+        .then(function (data) {
+            _renderIpConfigureList(data);
+        })
+        .catch(function () {
+            _renderIpConfigureList({ ok: false, error: 'Could not reach the device network service.' });
+        })
+        .finally(function () {
+            if (refreshBtn) refreshBtn.disabled = false;
+        });
+}
+
+function initFactorySettings() {
+    var screen = document.getElementById('page-factory-settings');
+    if (!screen) return;
+    apiRequest(API_BASE + '/api/data/factory-settings').then(function (result) {
+        var settings = (result && result.settings) ? result.settings : (result || {});
+        setFactorySettingsForm(settings);
+        applyFactoryAutoLogoutSetting(settings);
+    }).catch(function () {
+        var stored = null;
+        try { stored = localStorage.getItem('factorySettings'); } catch (e) {}
+        var settings = stored ? JSON.parse(stored) : {};
+        setFactorySettingsForm(settings);
+        applyFactoryAutoLogoutSetting(settings);
+    });
+}
+
+function setFactorySettingsForm(settings) {
+    var idMap = [
+        ['factory-company-name', 'companyName'],
+        ['factory-company-location', 'companyLocation'],
+        ['factory-serial-no', 'serialNo'],
+        ['factory-model-no', 'modelNo'],
+        ['factory-instrument-id', 'instrumentId'],
+        ['factory-installation-date', 'installationDate'],
+        ['factory-firmware', null],
+        ['factory-installed-by', 'installedBy'],
+        ['factory-max-recipes', 'maxRecipes'],
+        ['factory-max-users', 'maxUsers'],
+        ['factory-max-admins', 'maxAdmins'],
+        ['factory-max-supervisors', 'maxSupervisors'],
+        ['factory-password-reset-days', 'passwordResetPeriodDays'],
+        ['factory-auto-logout-minutes', 'autoLogoutMinutes']
+    ];
+    idMap.forEach(function (pair) {
+        var el = document.getElementById(pair[0]);
+        if (!el) return;
+        if (pair[1] === null) {
+            if (pair[0] === 'factory-firmware') el.value = 'RD-TDT v1.0.0';
+            return;
+        }
+        var val = settings[pair[1]];
+        if (pair[1] === 'maxRecipes') el.value = String(val || 150);
+        else if (pair[1] === 'maxUsers') el.value = String(val || 10);
+        else if (pair[1] === 'maxAdmins') el.value = String(val || 2);
+        else if (pair[1] === 'maxSupervisors') el.value = String(val || 3);
+        else if (pair[1] === 'passwordResetPeriodDays') el.value = String(val != null ? val : 30);
+        else if (pair[1] === 'autoLogoutMinutes') el.value = String(val != null ? val : 0);
+        else el.value = val || '';
+    });
+    var biometricEl = document.getElementById('factory-biometric-enabled');
+    var biometricEnabled = normalizeBiometricEnabled(settings.biometricEnabled);
+    if (biometricEl) biometricEl.value = biometricEnabled ? 'enabled' : 'disabled';
+    applyBiometricSetting(biometricEnabled);
+    updateLoginFactorySettingsDisplay(settings);
+}
+
+function saveFactorySettings() {
+    if (typeof canPerformAction === 'function' && typeof getCurrentRole === 'function') {
+        var role = getCurrentRole();
+        if (!canPerformAction(role, 'factory-settings', 'save')) {
+            showAppModal('You do not have permission to save factory settings.', 'Permission');
+            return;
+        }
+    }
+    var companyNameEl = document.getElementById('factory-company-name');
+    var companyLocationEl = document.getElementById('factory-company-location');
+    var serialNoEl = document.getElementById('factory-serial-no');
+    var modelNoEl = document.getElementById('factory-model-no');
+    var instrumentIdEl = document.getElementById('factory-instrument-id');
+    var installationDateEl = document.getElementById('factory-installation-date');
+    var installedByEl = document.getElementById('factory-installed-by');
+    var maxRecipesEl = document.getElementById('factory-max-recipes');
+    var maxUsersEl = document.getElementById('factory-max-users');
+    var maxAdminsEl = document.getElementById('factory-max-admins');
+    var maxSupervisorsEl = document.getElementById('factory-max-supervisors');
+    var passwordResetDaysEl = document.getElementById('factory-password-reset-days');
+    var autoLogoutEl = document.getElementById('factory-auto-logout-minutes');
+    var biometricEnabledEl = document.getElementById('factory-biometric-enabled');
+
+    var companyName = companyNameEl && companyNameEl.value ? companyNameEl.value.trim() : '';
+    var companyLocation = companyLocationEl && companyLocationEl.value ? companyLocationEl.value.trim() : '';
+    if (!companyName || !companyLocation) {
+        showAppModal('Company Name and Company Location are required.', 'Factory Settings');
+        return;
+    }
+    var maxRecipes = Math.max(1, Math.min(999, parseInt(maxRecipesEl && maxRecipesEl.value ? maxRecipesEl.value : 150, 10)));
+    var maxUsers = Math.max(1, Math.min(999, parseInt(maxUsersEl && maxUsersEl.value ? maxUsersEl.value : 10, 10)));
+    var maxAdmins = Math.max(1, Math.min(99, parseInt(maxAdminsEl && maxAdminsEl.value ? maxAdminsEl.value : 2, 10)));
+    var maxSupervisors = Math.max(1, Math.min(99, parseInt(maxSupervisorsEl && maxSupervisorsEl.value ? maxSupervisorsEl.value : 3, 10)));
+    var passwordResetPeriodDays = Math.max(1, Math.min(3650, parseInt(passwordResetDaysEl && passwordResetDaysEl.value ? passwordResetDaysEl.value : 30, 10)));
+    var autoLogoutMinutes = Math.max(0, Math.min(10080, parseInt(autoLogoutEl && autoLogoutEl.value !== '' ? autoLogoutEl.value : '0', 10)));
+    if (isNaN(autoLogoutMinutes)) autoLogoutMinutes = 0;
+
+    var data = {
+        companyName: companyName,
+        companyLocation: companyLocation,
+        serialNo: serialNoEl && serialNoEl.value ? serialNoEl.value.trim() : '',
+        modelNo: modelNoEl && modelNoEl.value ? modelNoEl.value.trim() : '',
+        instrumentId: instrumentIdEl && instrumentIdEl.value ? instrumentIdEl.value.trim() : '',
+        installationDate: installationDateEl && installationDateEl.value ? installationDateEl.value : '',
+        firmware: 'RD-TDT v1.0.0',
+        installedBy: installedByEl && installedByEl.value ? installedByEl.value.trim() : '',
+        maxRecipes: maxRecipes,
+        maxUsers: maxUsers,
+        maxAdmins: maxAdmins,
+        maxSupervisors: maxSupervisors,
+        passwordResetPeriodDays: passwordResetPeriodDays,
+        autoLogoutMinutes: autoLogoutMinutes,
+        biometricEnabled: normalizeBiometricEnabled(biometricEnabledEl ? biometricEnabledEl.value : true)
+    };
+    showConfirmModal('Save factory settings?', 'Factory Settings').then(function (ok) {
+        if (!ok) return;
+        apiRequest(API_BASE + '/api/data/factory-settings', { method: 'POST', body: data }).then(function () {
+            try { localStorage.setItem('factorySettings', JSON.stringify(data)); } catch (e) {}
+            applyBiometricSetting(data.biometricEnabled);
+            applyFactoryAutoLogoutSetting(data);
+            updateLoginFactorySettingsDisplay(data);
+            showAppModal('Factory settings saved successfully.', 'Factory Settings');
+        }).catch(function (err) {
+            try { localStorage.setItem('factorySettings', JSON.stringify(data)); } catch (e) {}
+            applyBiometricSetting(data.biometricEnabled);
+            applyFactoryAutoLogoutSetting(data);
+            updateLoginFactorySettingsDisplay(data);
+            showAppModal('Factory settings saved locally.', 'Factory Settings');
+        });
+    });
+}
+
+function clearClientStateAfterFactoryReset() {
+    window.currentUser = null;
+    if (typeof currentUser !== 'undefined') currentUser = null;
+    try {
+        localStorage.removeItem('currentUser');
+        localStorage.removeItem('disabledRecipes');
+    } catch (e) {}
+    validationCompletion = { usp: false };
+    validationSessionResults = { usp: null };
+    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
+}
+
+function showFactoryResetConfirm() {
+    showConfirmModal(
+        'Are you sure you want to factory reset? This will permanently delete all reports, recipes, users, audit trails, and fingerprint enrollments. Factory settings (company/model/serial) are kept. This cannot be undone.',
+        'Factory Reset'
+    ).then(function (ok) {
+        if (!ok) return;
+        apiRequest((API_BASE || '') + '/api/data/factory-reset', { method: 'POST', body: {} })
+            .then(function (result) {
+                clearClientStateAfterFactoryReset();
+                var msg = 'Factory reset completed. All reports, recipes, users, and audit trails have been erased.';
+                if (result && result.auditRowsRemaining > 0) {
+                    msg += ' Warning: some audit rows could not be removed.';
+                }
+                if (result && result.biometricTemplatesCleared === false) {
+                    msg += ' Warning: fingerprint templates may still be present on the sensor.';
+                    if (result.biometricError) {
+                        msg += ' ' + result.biometricError;
+                    }
+                }
+                showAppModal(msg, 'Factory Reset');
+                if (typeof showLoginScreen === 'function') showLoginScreen();
+            })
+            .catch(function (err) {
+                var msg = (err && err.message) ? err.message : 'Factory reset failed.';
+                showAppModal(msg, 'Factory Reset');
+            });
+    });
+}
+
+function saveUserProfile() {
+    var fullNameEl = document.getElementById('profile-fullname');
+    var newName = fullNameEl ? (fullNameEl.value || '').trim() : '';
+
+    var user = (typeof window.currentUser !== 'undefined' && window.currentUser) ? window.currentUser : (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!user) {
+        if (typeof showAppModal === 'function') showAppModal('No user logged in.', 'User Profile');
+        return;
+    }
+
+    var memberId = user.id;
+    var isFactory = (memberId === 0 || memberId === undefined || memberId === null);
+
+    function updateLocalName(name) {
+        if (window.currentUser) window.currentUser.name = name;
+        if (typeof currentUser !== 'undefined') { currentUser = currentUser || {}; currentUser.name = name; }
+        try { localStorage.setItem('currentUser', JSON.stringify(window.currentUser || currentUser)); } catch (e) {}
+        var displayEl = document.getElementById('profile-name-display');
+        if (displayEl) displayEl.textContent = name || '---';
+    }
+
+    if (isFactory) {
+        updateLocalName(newName || user.name || user.username || 'Factory');
+        if (typeof showAppModal === 'function') showAppModal('Profile updated.', 'User Profile');
+        return;
+    }
+
+    if (!newName) {
+        if (typeof showAppModal === 'function') {
+            showAppModal('Enter a new full name to save. Use Edit Password to change your password.', 'User Profile');
+        }
+        return;
+    }
+
+    var payload = { name: newName };
+
+    apiRequest(API_BASE + '/api/data/auth/profile', {
+        method: 'PUT',
+        body: payload
+    })
+        .then(function (result) {
+            var updated = (result && result.member) ? result.member : result;
+            var nameToSet = (updated && updated.name) ? updated.name : newName;
+            updateLocalName(nameToSet || newName || (user.name || user.username));
+            if (typeof showAppModal === 'function') showAppModal('Profile updated.', 'User Profile');
+        })
+        .catch(function (err) {
+            var msg = (err && err.message) ? err.message : 'Failed to update profile.';
+            if (typeof showAppModal === 'function') showAppModal(msg, 'User Profile');
+        });
 }
 
 function applyDateTime() {
@@ -10574,6 +10950,25 @@ function initKioskShellAfterLoad() {
     });
     if (typeof applyRecipeModeToFields === 'function') applyRecipeModeToFields();
     if (typeof applyQuickRecipeModeToFields === 'function') applyQuickRecipeModeToFields();
+}
+
+// --- procedure modal handlers ---
+var _procedureCallback = null;
+
+function closeProcedureModal() {
+    if (typeof _procedureCallback !== 'undefined') {
+        _procedureCallback = null;
+    } else {
+        window._procedureCallback = null;
+    }
+    var modal = document.getElementById('procedure-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function confirmProcedureModal() {
+    var cb = (typeof _procedureCallback !== 'undefined') ? _procedureCallback : window._procedureCallback;
+    if (typeof cb === 'function') cb();
+    closeProcedureModal();
 }
 
 document.addEventListener('DOMContentLoaded', function () {

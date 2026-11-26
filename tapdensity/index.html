@@ -7,7 +7,7 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Tap Density Apparatus</title>
-    <link rel="stylesheet" href="styles.css?v=21">
+    <link rel="stylesheet" href="styles.css?v=22">
 </head>
 
 <body>
@@ -1701,10 +1701,8 @@
 
                         <div class="form-group full-width" id="add-member-user-group-wrap" style="margin: 12px 0;">
                             <label for="add-member-user-group">Profile Power <span style="color:#b91c1c;">*</span></label>
-                            <select id="add-member-user-group" class="input-field" required
-                                onchange="if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm()">
-                                <option value="">— Select profile power —</option>
-                            </select>
+                            <input type="hidden" id="add-member-user-group" value="" required>
+                            <div id="add-member-user-group-buttons" class="profile-power-btn-grid" role="group" aria-label="Profile powers"></div>
                         </div>
 
                         <div id="add-member-permissions-panel" class="permissions-panel is-hidden">
@@ -1752,7 +1750,7 @@
                         <div class="members-header-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
                             <h2 class="section-title" style="margin:0;">Disabled Profile Powers</h2>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                                <button class="btn member-status-btn" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
+                                <button class="btn member-status-btn member-status-btn-active" onclick="goToPage('manage-user-groups'); if (typeof displayUserGroupsList === 'function') displayUserGroupsList({ status: 'active' });">Active Groups</button>
                                 <button class="btn member-status-btn member-status-btn-disabled member-status-btn-current" disabled>Disabled Groups</button>
                             </div>
                         </div>
@@ -2004,7 +2002,7 @@
 
     <script src="keyboard.js?v=2"></script>
     <script src="rbac.js?v=3"></script>
-    <script src="script.js?v=46"></script>
+    <script src="script.js?v=49"></script>
 </body>
 
 </html>

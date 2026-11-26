@@ -798,7 +798,7 @@ def _append_validation_report_details(
             lines.extend(["", "REMARKS:", str(remarks), ""])
         else:
             lines.extend(["", "REMARKS", dash if dash else ""])
-            _append_two_column_pairs(lines, [("Remarks", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width)
+            lines.append("Remarks: " + str(remarks))
             lines.append("")
 
 
@@ -815,7 +815,7 @@ def _append_test_report_details(lines: list, td: Dict[str, Any], report_data: Di
             lines.extend(["", remarks_label + ":", str(remarks), ""])
         else:
             lines.extend(["", remarks_label, dash if dash else ""])
-            _append_two_column_pairs(lines, [("Comments", _truncate_with_ellipsis(remarks, max(16, width - 20)))], width)
+            lines.append("Comments: " + str(remarks))
             lines.append("")
 
     if not isinstance(td, dict):
@@ -1042,8 +1042,10 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 ("Test Status", status_label),
             ]
             if comments not in (None, ""):
-                info_pairs.append(("Comments", _truncate_with_ellipsis(comments, max(16, width - 20))))
+                # comments appended full-width below (avoid "Pressure no..." truncation)
             _append_two_column_pairs(lines, info_pairs, width)
+            if comments not in (None, ""):
+                lines.append("Comments: " + str(comments))
             for idx, dc in enumerate(step_drop_counts or []):
                 _append_two_column_pairs(
                     lines, [(f"Drop Count {idx + 1}", str(dc))], width

@@ -1197,13 +1197,94 @@ def _check_report_approved_for_print_export(report=None, report_id=None, report_
 
 
 def _display_role_label(role_str):
-    """Map legacy Supervisor→Reviewer; pass through User Group names unchanged."""
+    """User-facing role label (canonical casing; Supervisor → Reviewer)."""
     r = str(role_str or "").strip()
     if not r:
-        return "--"
-    if r.lower() == "supervisor":
+        return r
+    key = r.lower()
+    if key in ("supervisor", "reviewer"):
         return "Reviewer"
+    if key == "admin":
+        return "Admin"
+    if key == "qa":
+        return "QA"
+    if key == "factory":
+        return "Factory"
+    if key == "user":
+        return "User"
+    if key == "operator":
+        return "Operator"
+    # Normalize ALL-CAPS custom profile-power names (ADMIN → Admin, REV → Rev)
+    if r.isupper() and any(ch.isalpha() for ch in r) and len(r) > 1:
+        return r.capitalize()
     return r
+
+
+def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity_id=None, entity_name="", extra=None):
+    """Log segregation-of-duties rejection when a user tries to approve their own work."""
+    verified = verified or {}
+    purpose = str(purpose or "approval").strip() or "approval"
+    cur = {}
+    try:
+        cur = data_service.get_current_user() or {}
+    except Exception:
+        cur = {}
+    uname = (
+        verified.get("username")
+        or verified.get("name")
+        or cur.get("username")
+        or "--"
+    )
+    role = verified.get("role") or cur.get("role") or "--"
+    detail = "Approval rejected: self-approval not permitted ({})".format(purpose)
+    if entity_name:
+        detail = "{} | {}".format(detail, entity_name)
+    elif entity_id is not None:
+        detail = "{} | id {}".format(detail, entity_id)
+    payload_extra = {"purpose": purpose, "reason": "self_approval_not_permitted"}
+    if isinstance(extra, dict):
+        payload_extra.update(extra)
+    try:
+        _audit_event(
+            action="Approval rejected",
+            outcome="denied",
+            entity_type=entity_type or purpose,
+            entity_id=entity_id,
+            entity_name=entity_name or purpose,
+            details=detail,
+            target_user=uname,
+            reason="Self-approval not permitted",
+            signature={
+                "mode": "verifier",
+                "username": str(uname or "--"),
+                "role": _display_role_label(role),
+            },
+            extra=payload_extra,
+        )
+    except Exception:
+        try:
+            app.logger.exception("Failed to write self-approval rejection audit")
+        except Exception:
+            pass
+
+
+def _format_user_group_powers_for_audit(group):
+    """Human-readable permission cards granted by a profile-power group."""
+    group = group or {}
+    allow = group.get("allow") if isinstance(group.get("allow"), list) else []
+    labels = []
+    try:
+        if hasattr(rbac_service, "_permission_card_labels"):
+            labels = rbac_service._permission_card_labels([str(x) for x in allow if x])
+        elif hasattr(rbac_service, "PERMISSION_CARD_LABELS"):
+            mapping = getattr(rbac_service, "PERMISSION_CARD_LABELS") or {}
+            labels = [mapping.get(str(x), str(x)) for x in allow if x]
+    except Exception:
+        labels = [str(x) for x in allow if x]
+    if not labels and allow:
+        labels = [str(x) for x in allow if x]
+    return ", ".join(labels) if labels else "none"
+
 
 def _rbac_member_from_session():
     """Member record (with normalized permissions) for RBAC, or factory stub user."""
@@ -1547,6 +1628,12 @@ def _apply_recipe_approval_verify_token(processed, remarks=""):
     verified_role = (verified.get("role") or "").strip()
     verified_username = _norm_username(verified.get("username"))
     if _recipe_self_approve_blocked(processed, verified_username):
+        _audit_self_approval_rejected(
+            "recipe",
+            verified,
+            entity_type="recipe",
+            entity_name=(processed.get("productName") or processed.get("name") or ""),
+        )
         return "Creator cannot approve their own recipe.", False
     by_line = verified_name
     if verified_role:
@@ -2378,6 +2465,13 @@ def approve_recipe(recipe_id):
             return jsonify({"ok": False, "error": "Recipe not found"}), 404
         verified_username = _norm_username(verified.get("username"))
         if _recipe_self_approve_blocked(recipe, verified_username):
+            _audit_self_approval_rejected(
+                "recipe",
+                verified,
+                entity_type="recipe",
+                entity_id=recipe_id,
+                entity_name=(recipe.get("productName") or recipe.get("name") or ""),
+            )
             return jsonify({"ok": False, "error": "Creator cannot approve their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st == "approved":
@@ -2436,6 +2530,14 @@ def reject_recipe(recipe_id):
             return jsonify({"ok": False, "error": "Recipe not found"}), 404
         verified_username = _norm_username(verified.get("username"))
         if _recipe_self_approve_blocked(recipe, verified_username):
+            _audit_self_approval_rejected(
+                "recipe",
+                verified,
+                entity_type="recipe",
+                entity_id=recipe_id,
+                entity_name=(recipe.get("productName") or recipe.get("name") or ""),
+                extra={"action": "reject"},
+            )
             return jsonify({"ok": False, "error": "Creator cannot reject their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st not in (None, "pending"):
@@ -2648,6 +2750,12 @@ def _apply_pending_report_approval(report_id, verified, pf, remarks, approver_na
         return None, "Invalid approval state", 400, False
     op_username = _report_operated_by_username(report)
     if op_username and verified_username == op_username and str(verified.get("role") or "").strip().lower() != "factory":
+        _audit_self_approval_rejected(
+            "report",
+            verified,
+            entity_type="report",
+            entity_name="report",
+        )
         return None, "Operator cannot approve their own report.", 403, False
     verified_name = (verified.get("name") or verified.get("username") or approver_name or "—").strip()
     verified_role = (verified.get("role") or role_header or "").strip()
@@ -3241,7 +3349,10 @@ def create_user_group():
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(created or {}).get("name") or "",
-            details="User group created: {}".format((created or {}).get("name") or group_id),
+            details="User group created: {} | powers: {}".format(
+                (created or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(created),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
@@ -3274,7 +3385,10 @@ def update_user_group(group_id):
             entity_type="user_group",
             entity_id=group_id,
             entity_name=(updated or {}).get("name") or "",
-            details="User group updated: {}".format((updated or {}).get("name") or group_id),
+            details="User group updated: {} | powers: {}".format(
+                (updated or {}).get("name") or group_id,
+                _format_user_group_powers_for_audit(updated),
+            ),
             signature={
                 "mode": "session",
                 "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
