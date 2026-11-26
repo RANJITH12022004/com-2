@@ -630,6 +630,61 @@ function getReportOperatedByUsername(preview) {
     return normalizeReportUsername(p.operatedByUsername || td.operatedByUsername || td.employeeId || p.employeeId);
 }
 
+
+var REPORT_APPROVAL_DEFER_SS_KEY = 'kiosk_report_approval_deferred_ids';
+
+function loadDeferredReportApprovalIds() {
+    try {
+        var raw = sessionStorage.getItem(REPORT_APPROVAL_DEFER_SS_KEY);
+        var parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch (e) { return []; }
+}
+
+function saveDeferredReportApprovalIds(ids) {
+    try { sessionStorage.setItem(REPORT_APPROVAL_DEFER_SS_KEY, JSON.stringify(ids || [])); } catch (e) { /* ignore */ }
+}
+
+function markReportApprovalDeferred(reportId) {
+    if (reportId == null) return;
+    var sid = String(reportId);
+    var ids = loadDeferredReportApprovalIds();
+    if (ids.indexOf(sid) < 0) ids.push(sid);
+    saveDeferredReportApprovalIds(ids);
+}
+
+function clearReportApprovalDeferred(reportId) {
+    if (reportId == null) return;
+    var sid = String(reportId);
+    saveDeferredReportApprovalIds(loadDeferredReportApprovalIds().filter(function (id) { return id !== sid; }));
+}
+
+function isReportApprovalDeferred(reportId, preview) {
+    if (preview && (preview.approvalDeferred === true || preview.approvalDeferred === 1 || preview.approvalDeferred === 'true')) return true;
+    if (reportId == null) return false;
+    return loadDeferredReportApprovalIds().indexOf(String(reportId)) >= 0;
+}
+
+function deferReportApprovalLater() {
+    var preview = window._lastReportPreview || {};
+    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : preview.id;
+    if (rid == null || !isReportPendingApproval(preview)) return;
+    if (!isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
+    markReportApprovalDeferred(rid);
+    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
+    if (typeof stopReportApprovalPoll === 'function') stopReportApprovalPoll();
+    preview.approvalDeferred = true;
+    window._lastReportPreview = preview;
+    applyReportPreviewLockUi(preview);
+    apiRequest((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
+        .then(function (data) {
+            if (data && data.preview) window._lastReportPreview = data.preview;
+        })
+        .catch(function () { /* local defer still applied */ });
+    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
+    if (typeof goToPage === 'function') goToPage('reports');
+}
+
 function isReportPendingApproval(preview) {
     var st = String((preview || window._lastReportPreview || {}).reportApprovalStatus || '').trim().toLowerCase();
     return st === 'pending';
@@ -664,96 +719,18 @@ function isReportPreviewLockedForCurrentUser(preview) {
     var reportTypeNorm = String(p.type || 'test').trim().toLowerCase();
     if (reportTypeNorm !== 'test' && reportTypeNorm !== 'validation' && reportTypeNorm !== 'calibration') return false;
     if (!isReportPendingApproval(p)) return false;
-    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : (p.id != null ? p.id : null);
+    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : p.id;
     if (typeof isReportApprovalDeferred === 'function' && isReportApprovalDeferred(rid, p)) return false;
+    // Gate-based lock (post-test) or operator lock when viewing own pending report
+    if (typeof hasActiveReportApprovalGate === 'function' && hasActiveReportApprovalGate()) {
+        var gateId = window._reportApprovalGate && window._reportApprovalGate.reportId;
+        if (rid != null && gateId != null && Number(rid) !== Number(gateId)) return false;
+        return true;
+    }
     return isCurrentUserReportOperator(p);
 }
 
 /** Alias kept for older call sites. */
-
-var REPORT_APPROVAL_DEFER_SS_KEY = 'kioskReportApprovalDeferredIds';
-
-function loadDeferredReportApprovalIds() {
-    try {
-        var raw = sessionStorage.getItem(REPORT_APPROVAL_DEFER_SS_KEY);
-        if (!raw) return [];
-        var arr = JSON.parse(raw);
-        if (!Array.isArray(arr)) return [];
-        return arr.map(function (id) { return String(id); });
-    } catch (e) {
-        return [];
-    }
-}
-
-function saveDeferredReportApprovalIds(ids) {
-    try {
-        sessionStorage.setItem(REPORT_APPROVAL_DEFER_SS_KEY, JSON.stringify(ids || []));
-    } catch (e) { /* ignore */ }
-}
-
-function isReportApprovalDeferred(reportId, preview) {
-    var p = preview || window._lastReportPreview || {};
-    if (p && (p.approvalDeferred === true || p.approvalDeferred === 1 || String(p.approvalDeferred || '').toLowerCase() === 'true')) {
-        return true;
-    }
-    if (reportId == null) return false;
-    return loadDeferredReportApprovalIds().indexOf(String(reportId)) >= 0;
-}
-
-function markReportApprovalDeferred(reportId) {
-    if (reportId == null) return;
-    var sid = String(reportId);
-    var ids = loadDeferredReportApprovalIds();
-    if (ids.indexOf(sid) < 0) ids.push(sid);
-    saveDeferredReportApprovalIds(ids);
-}
-
-function clearReportApprovalDeferred(reportId) {
-    if (reportId == null) return;
-    var sid = String(reportId);
-    saveDeferredReportApprovalIds(loadDeferredReportApprovalIds().filter(function (id) {
-        return id !== sid;
-    }));
-}
-
-function clearAllDeferredReportApprovals() {
-    try {
-        sessionStorage.removeItem(REPORT_APPROVAL_DEFER_SS_KEY);
-    } catch (e) { /* ignore */ }
-}
-
-function deferReportApprovalLater() {
-    var preview = window._lastReportPreview || {};
-    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : preview.id;
-    if (rid == null || !isReportPendingApproval(preview)) return;
-    if (typeof isReportPreviewNavigationLocked === 'function' && !isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
-    markReportApprovalDeferred(rid);
-    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
-    if (typeof stopReportApprovalPoll === 'function') stopReportApprovalPoll();
-    if (typeof logAuditEvent === 'function') {
-        logAuditEvent(
-            'Report approval deferred',
-            'User chose Approve later | report id ' + rid,
-            { entityType: 'report', entityId: rid }
-        );
-    }
-    preview.approvalDeferred = true;
-    window._lastReportPreview = preview;
-    if (typeof applyReportPreviewLockUi === 'function') applyReportPreviewLockUi(preview);
-    if (typeof clearTestRunCheckpoint === 'function') clearTestRunCheckpoint();
-    if (typeof clearHardnessTestRunCheckpoint === 'function') clearHardnessTestRunCheckpoint();
-    if (typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
-        apiRequest(API_BASE + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
-            .then(function (data) {
-                if (data && data.preview) window._lastReportPreview = data.preview;
-            })
-            .catch(function () { /* local defer still applied */ });
-    }
-    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
-    if (typeof _suppressTestRunNavGuardOnce !== 'undefined') _suppressTestRunNavGuardOnce = true;
-    if (typeof goToPage === 'function') goToPage('reports');
-}
-
 function isReportPreviewNavigationLocked(preview) {
     return isReportPreviewLockedForCurrentUser(preview);
 }
@@ -767,7 +744,7 @@ function guardReportPreviewNavigation(targetPage) {
     if (targetPage === 'report-preview') return false;
     if (typeof showAppModal === 'function') {
         showAppModal(
-            'This report is awaiting approval. Complete Pass/Fail and sign on this screen, or power off will save it as Aborted (power interruption).',
+            'This report is awaiting approval. Complete Pass/Fail and sign on this screen, or tap Approve later to leave it in Unapproved Reports for later approval.',
             'Report'
         );
     } else if (typeof showModal === 'function') {
@@ -1095,6 +1072,12 @@ function applyReportPreviewLockUi(preview) {
                 ' permission must complete Pass/Fail and sign below, or tap <strong>Approve later</strong> to leave it under Unapproved Reports. Print and USB export stay disabled until approval.';
         }
     }
+    var deferBtn = document.getElementById('btn-report-approve-later');
+    if (deferBtn) {
+        deferBtn.style.display = locked ? '' : 'none';
+        deferBtn.style.pointerEvents = locked ? 'auto' : '';
+        deferBtn.style.cursor = locked ? 'pointer' : '';
+    }
     var closeBtn = document.querySelector('#report-preview-actions .btn-close');
     if (closeBtn) {
         closeBtn.style.display = locked ? 'none' : '';
@@ -1102,12 +1085,6 @@ function applyReportPreviewLockUi(preview) {
         if (!locked) {
             closeBtn.setAttribute('onclick', 'closeReportPreviewToReports()');
         }
-    }
-    var deferBtn = document.getElementById('btn-report-approve-later');
-    if (deferBtn) {
-        deferBtn.style.display = locked ? '' : 'none';
-        deferBtn.style.pointerEvents = locked ? 'auto' : '';
-        deferBtn.style.cursor = locked ? 'pointer' : '';
     }
     var backBtn = document.getElementById('header-back-btn');
     if (backBtn) backBtn.style.visibility = locked ? 'hidden' : '';
@@ -1136,6 +1113,7 @@ function applyReportPreviewLockUi(preview) {
         el.style.opacity = locked ? '0.45' : '';
     });
     document.querySelectorAll('#page-report-preview .btn-close, #page-report-preview .btn-secondary').forEach(function (el) {
+        if (el && el.id === 'btn-report-approve-later') return;
         el.style.pointerEvents = locked ? 'none' : '';
         el.style.opacity = locked ? '0.45' : '';
         if (locked) el.setAttribute('aria-disabled', 'true');
@@ -1562,10 +1540,13 @@ function _delayMs(ms) {
     return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
-function _biometricEnrollCaptureStep(username, step) {
+function _biometricEnrollCaptureStep(username, step, opts) {
+    opts = opts || {};
+    var body = { username: username, step: step };
+    if (opts.draftEnroll) body.draftEnroll = true;
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
-        body: { username: username, step: step }
+        body: body
     });
 }
 
@@ -1577,6 +1558,7 @@ function enrollMemberBiometric() {
     var username = _getBiometricEnrollUsername();
     if (!username) {
         var draft = (typeof window !== 'undefined' && window._pendingNewMemberDraft) ? window._pendingNewMemberDraft : null;
+        if (!draft && window._pendingEnableMemberDraft) draft = window._pendingEnableMemberDraft;
         if (draft && draft.username) username = String(draft.username).trim();
     }
     if (!username) {
@@ -1586,11 +1568,9 @@ function enrollMemberBiometric() {
     _biometricEnrollUsername = username;
     _biometricEnrollCancelled = false;
 
+    var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
+    var useDraftEnroll = hasCreateDraft;
     var ensureMember = Promise.resolve(null);
-    if (typeof commitPendingNewMemberDraft === 'function' &&
-        (window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft))) {
-        ensureMember = commitPendingNewMemberDraft();
-    }
 
     showBiometricEnrollUi({
         enrollMode: true,
@@ -1603,7 +1583,7 @@ function enrollMemberBiometric() {
     });
 
     ensureMember.then(function () {
-        return _biometricEnrollCaptureStep(username, 1);
+        return _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll });
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data || !data.ok) {
@@ -1632,7 +1612,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2);
+        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data) return;
@@ -1652,7 +1632,7 @@ function enrollMemberBiometric() {
         });
         return _delayMs(400).then(function () { return data; });
     }).then(function (data) {
-        if (_biometricEnrollCancelled || !data || !data.ok) return;
+        if (_biometricEnrollCancelled || !data || !data.ok) return null;
         showBiometricEnrollUi({
             enrollMode: true,
             title: 'Fingerprint registered',
@@ -1666,37 +1646,39 @@ function enrollMemberBiometric() {
             el.classList.add('done');
             el.classList.remove('active');
         });
-        return _delayMs(900);
-    }).then(function () {
-        if (_biometricEnrollCancelled) return;
-        var commitP = Promise.resolve(null);
+        return _delayMs(900).then(function () { return data; });
+    }).then(function (data) {
+        if (_biometricEnrollCancelled) return null;
+        if (!data || !data.ok) return null;
+        var bioMeta = { templateId: data.templateId, pendingLink: !!data.pendingLink };
         var enableDraftEnroll = window._pendingEnableMemberDraft || null;
         var enableIdEnroll = enableDraftEnroll && enableDraftEnroll.memberId != null ? enableDraftEnroll.memberId : null;
         var enableUserEnroll = enableDraftEnroll ? String(enableDraftEnroll.username || '').trim() : '';
-        if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
-            commitP = commitPendingEnableMemberDraft();
-        } else if (typeof commitPendingNewMemberDraft === 'function' &&
-            (window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft))) {
-            commitP = commitPendingNewMemberDraft();
-        }
+        var commitP = (typeof commitAllPendingMemberDrafts === 'function')
+            ? commitAllPendingMemberDrafts(bioMeta)
+            : Promise.resolve(null);
         return commitP.then(function () {
+            if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
+                return commitPendingEnableMemberDraft();
+            }
+            return null;
+        }).then(function () {
             hideBiometricProgressOverlay();
             _addMemberLastSavedId = null;
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
-                window._biometricEnrollReturnPage = null;
-                window._biometricEnrollSuccessTitle = null;
-                window._biometricEnrollSuccessMessage = null;
-                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
-                return;
-            }
-            var title = window._biometricEnrollSuccessTitle || 'Register Fingerprint';
-            var msg = window._biometricEnrollSuccessMessage || 'Fingerprint enrolled successfully.';
-            showAppModal(msg, title);
-            goToPage(window._biometricEnrollReturnPage || 'user-profile');
+            window._addMemberLastSavedId = null;
+            var returnPage = window._biometricEnrollReturnPage || 'user-profile';
+            var successTitle = window._biometricEnrollSuccessTitle || 'Register Fingerprint';
+            var successMsg = window._biometricEnrollSuccessMessage || 'Fingerprint enrolled successfully.';
             window._biometricEnrollReturnPage = null;
             window._biometricEnrollSuccessTitle = null;
             window._biometricEnrollSuccessMessage = null;
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
+                return;
+            }
+            showAppModal(successMsg, successTitle);
+            goToPage(returnPage);
         });
     }).catch(function (err) {
         if (_biometricEnrollCancelled) return;
@@ -1740,27 +1722,22 @@ function verifyReportApproverInline(method) {
         setReportApproveVerifyError('Enter Reviewer or Admin User ID and password.');
         return Promise.resolve(null);
     }
+    if (typeof isCurrentUserReportOperator === 'function' && isCurrentUserReportOperator(window._lastReportPreview)) {
+        var opUser = typeof getReportOperatedByUsername === 'function'
+            ? getReportOperatedByUsername(window._lastReportPreview) : '';
+        var enteredNorm = typeof normalizeReportUsername === 'function'
+            ? normalizeReportUsername(username) : String(username).trim().toLowerCase();
+        if (opUser && enteredNorm && enteredNorm === opUser) {
+            setReportApproveVerifyError('You cannot approve your own report. A Reviewer or Admin must sign below.');
+            return Promise.resolve(null);
+        }
+    }
     return apiRequest(API_BASE + '/api/data/auth/approval-verify', {
         method: 'POST',
-        body: {
-            method: 'credentials',
-            username: username,
-            password: password,
-            purpose: 'report',
-            reportType: reportType,
-            reportId: (typeof currentReportId !== 'undefined' && currentReportId != null)
-                ? currentReportId
-                : (window._reportApprovalGate && window._reportApprovalGate.reportId)
-        }
+        body: { method: 'credentials', username: username, password: password, purpose: 'report', reportType: reportType }
     }).then(function (data) {
         if (!data || !data.ok || !data.token) {
-            var verr = (data && data.error) ? String(data.error) : 'Verification failed.';
-            if (typeof isOwnReportApprovalError === 'function' && isOwnReportApprovalError(verr)) {
-                if (typeof notifyOwnReportApprovalBlocked === 'function') notifyOwnReportApprovalBlocked();
-                else setReportApproveVerifyError(verr);
-                return null;
-            }
-            setReportApproveVerifyError(verr);
+            setReportApproveVerifyError((data && data.error) ? String(data.error) : 'Verification failed.');
             return null;
         }
         return String(data.token);
@@ -1959,44 +1936,58 @@ function _populateMemberBiometricSummary(member) {
 }
 
 function skipMemberBiometricEnrollment() {
-    var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
-    
+    var returnPage = window._biometricEnrollReturnPage || 'user-profile';
+    var isEdit = !!(!((typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft) || window._pendingNewMemberDraft)
+        && ((typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft) || window._pendingEditMemberDraft));
     var isEnable = !!(window._pendingEnableMemberDraft);
-    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' ? _pendingEnableMemberDraft : null)) : null;
+    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || null) : null;
     var enableIdForTemp = enableDraftForTemp && enableDraftForTemp.memberId != null ? enableDraftForTemp.memberId : null;
     var enableUserForTemp = enableDraftForTemp ? String(enableDraftForTemp.username || '').trim() : '';
-    var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
     var commit = Promise.resolve(null);
     if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
         commit = commitPendingEnableMemberDraft();
+    } else if (typeof commitAllPendingMemberDrafts === 'function') {
+        commit = commitAllPendingMemberDrafts(null);
     } else if (typeof commitPendingNewMemberDraft === 'function') {
         commit = commitPendingNewMemberDraft();
     }
     commit.then(function () {
         window._addMemberLastSavedId = null;
         window._biometricEnrollReturnPage = null;
-        window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
             showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
             return;
         }
-        var title = isEnable ? 'Enable' : 'Add Member';
-        var msg = isEnable ? 'Account enabled.' : 'Member saved successfully.';
-        show(msg, title);
+        var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
+        var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
+        showAppModal(msg, title);
         goToPage(returnPage);
     }).catch(function (err) {
-        show('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+        showAppModal('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
     });
 }
 
 function backToMemberAfterBiometric() {
-    var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
+    var returnPage = window._biometricEnrollReturnPage || 'user-profile';
+    var uname = (typeof _getBiometricEnrollUsername === 'function') ? _getBiometricEnrollUsername() : '';
+    if (!uname) {
+        var d = window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' ? _pendingNewMemberDraft : null);
+        if (d && d.username) uname = String(d.username).trim();
+    }
+    if (uname) {
+        apiRequest(API_BASE + '/api/biometric/enroll/cancel', {
+            method: 'POST',
+            body: { username: uname }
+        }).catch(function () {});
+    }
     var wasEnable = !!(window._pendingEnableMemberDraft);
     if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
-    if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+    if (typeof discardPendingMemberDrafts === 'function') discardPendingMemberDrafts();
+    else if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+    if (typeof _pendingEditMemberDraft !== 'undefined') _pendingEditMemberDraft = null;
+    window._pendingEditMemberDraft = null;
     window._addMemberLastSavedId = null;
     window._biometricEnrollReturnPage = null;
-    window._biometricReturnPage = null;
     goToPage(wasEnable ? 'disabled-members' : returnPage);
 }

@@ -1,15 +1,3 @@
-
-def _report_is_approval_deferred(report: dict) -> bool:
-    """True when operator chose Approve later — leave pending in Unapproved Reports."""
-    if not isinstance(report, dict):
-        return False
-    val = report.get("approvalDeferred")
-    if val is True or val == 1:
-        return True
-    if isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on"):
-        return True
-    return False
-
  #!/usr/bin/env python3
 """
 app.py - Flask application for Tablet Hardness Tester
@@ -1339,8 +1327,6 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
                 "username": str(uname or "--"),
                 "role": _display_role_label(role),
             },
-            actor_user=uname,
-            actor_role=role,
             extra=payload_extra,
         )
     except Exception:
@@ -1348,6 +1334,7 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
             app.logger.exception("Failed to write self-approval rejection audit")
         except Exception:
             pass
+
 
 
 def _approval_verify_actor_fields(username, role=None, method="credentials"):
@@ -1394,19 +1381,32 @@ def _approval_verify_self_approval_blocked(purpose, verifier, payload):
     verified_username = _norm_username((verifier or {}).get("username") or (verifier or {}).get("name"))
     if not verified_username:
         return None
-    op_keys = _report_operator_identity_keys(report)
+    op_keys = set()
+    if "_report_operator_identity_keys" in globals():
+        op_keys = _report_operator_identity_keys(report) or set()
+    else:
+        for k in ("operatedByUsername", "employeeId", "operatorUsername", "operator"):
+            v = report.get(k)
+            if v:
+                op_keys.add(_norm_username(v))
+        td = report.get("testData") or {}
+        if isinstance(td, dict):
+            for k in ("operatedByUsername", "employeeId"):
+                v = td.get(k)
+                if v:
+                    op_keys.add(_norm_username(v))
     if verified_username not in op_keys:
         return None
-    _audit_self_approval_rejected(
-        "report",
-        verifier,
-        entity_type="report",
-        entity_id=rid,
-        entity_name="report id {}".format(rid),
-        extra={"stage": "approval-verify", "method": str((payload or {}).get("method") or "").strip().lower() or "credentials"},
-    )
+    if "_audit_self_approval_rejected" in globals():
+        _audit_self_approval_rejected(
+            "report",
+            verifier,
+            entity_type="report",
+            entity_id=rid,
+            entity_name="report id {}".format(rid),
+            extra={"stage": "approval-verify", "method": str((payload or {}).get("method") or "").strip().lower() or "credentials"},
+        )
     return "Operator cannot approve their own report."
-
 
 def _format_user_group_powers_for_audit(group):
     """Human-readable permission cards granted by a profile-power group."""
@@ -2549,21 +2549,20 @@ def create_report():
             td = enriched.get("testData") if isinstance(enriched.get("testData"), dict) else {}
             run_status = str(td.get("status") or enriched.get("status") or "").strip().lower()
             leak_abort = _is_leak_abort_report(enriched) or _is_leak_abort_report(report_data)
-            # Completed and aborted runs (incl. leak abort) all require Pass/Fail approval.
-            enriched["reportApprovalStatus"] = "pending"
-            for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
-                enriched.pop(k, None)
-            if leak_abort or run_status == "aborted":
-                enriched.pop("result", None)
-                if isinstance(td, dict):
-                    td = dict(td)
-                    td.pop("result", None)
-                    td.pop("approvalPassFail", None)
-                    enriched["testData"] = td
-            if (enriched.get("type") or "").strip().lower() == "validation":
-                nm = str(enriched.get("name") or "")
-                if re.search(r"pending\s*approval", nm, flags=re.I) or not nm.strip():
-                    enriched["name"] = _validation_report_name_for_outcome(enriched, None)
+            # Approve later: Pass/Fail is decided on the approval panel, not baked into the title.
+            # Clean operator abort → aborted (no approve). Leak/sample-failure abort → pending approve.
+            if run_status == "aborted" and not leak_abort:
+                enriched["reportApprovalStatus"] = "aborted"
+                if (enriched.get("type") or "").strip().lower() == "validation":
+                    enriched["name"] = _validation_report_name_for_outcome(enriched, "Aborted")
+            else:
+                enriched["reportApprovalStatus"] = "pending"
+                for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+                    enriched.pop(k, None)
+                if (enriched.get("type") or "").strip().lower() == "validation":
+                    nm = str(enriched.get("name") or "")
+                    if re.search(r"pending\s*approval", nm, flags=re.I) or not nm.strip():
+                        enriched["name"] = _validation_report_name_for_outcome(enriched, None)
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
@@ -2723,48 +2722,6 @@ def approve_report(report_id):
         return jsonify({"ok": True, "report": report, "preview": report_service.get_report_preview_data(report)}), 200
     except Exception as e:
         app.logger.exception("Error approving report")
-        return jsonify({"ok": False, "error": str(e)}), 500
-
-
-
-
-@app.route("/api/data/reports/<int:report_id>/defer-approval", methods=["POST"])
-def defer_report_approval(report_id):
-    """Mark a pending report as Approve later — stay in Unapproved until opened and approved."""
-    try:
-        gate = _require_auth() if "_require_auth" in globals() else None
-        if gate:
-            return gate
-        report = data_service.get_report(report_id)
-        if not report:
-            return jsonify({"ok": False, "error": "Report not found"}), 404
-        rtype = (report.get("type") or "").strip().lower()
-        if rtype not in ("test", "validation", "calibration"):
-            return jsonify({"ok": False, "error": "Only test/validation/calibration reports can defer approval"}), 400
-        st = (report.get("reportApprovalStatus") or "").strip().lower()
-        if st != "pending":
-            return jsonify({"ok": False, "error": "Only pending reports can defer approval"}), 400
-        cur = data_service.get_current_user() or {}
-        report["approvalDeferred"] = True
-        try:
-            report["approvalDeferredAt"] = _utc_now_iso()
-        except Exception:
-            from datetime import datetime, timezone
-            report["approvalDeferredAt"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-        report["approvalDeferredBy"] = str(cur.get("username") or cur.get("name") or "").strip() or "--"
-        data_service.save_report(report)
-        try:
-            data_service.clear_test_run_data()
-        except Exception:
-            app.logger.exception("Failed to clear checkpoint after deferring report %s", report_id)
-        preview = report
-        try:
-            preview = report_service.get_report_preview_data(report)
-        except Exception:
-            pass
-        return jsonify({"ok": True, "report": report, "preview": preview}), 200
-    except Exception as e:
-        app.logger.exception("Error deferring report approval")
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
@@ -3145,6 +3102,44 @@ def _member_status_change_audit_detail(verb_past, target_member, actor):
     )
 
 
+
+@app.route("/api/data/reports/<int:report_id>/defer-approval", methods=["POST"])
+def defer_report_approval(report_id):
+    """Mark a pending report as Approve later — stay in Unapproved until opened and approved."""
+    try:
+        gate = _require_auth()
+        if gate:
+            return gate
+        report = data_service.get_report(report_id)
+        if not report:
+            return jsonify({"ok": False, "error": "Report not found"}), 404
+        rtype = (report.get("type") or "").strip().lower()
+        if rtype not in ("test", "validation", "calibration"):
+            return jsonify({"ok": False, "error": "Only test/validation/calibration reports can defer approval"}), 400
+        st = (report.get("reportApprovalStatus") or "").strip().lower()
+        if st != "pending":
+            return jsonify({"ok": False, "error": "Only pending reports can defer approval"}), 400
+        cur = data_service.get_current_user() or {}
+        report["approvalDeferred"] = True
+        report["approvalDeferredAt"] = _utc_now_iso()
+        report["approvalDeferredBy"] = str(cur.get("username") or cur.get("name") or "").strip() or "--"
+        data_service.save_report(report)
+        try:
+            if hasattr(data_service, "clear_test_run_data"):
+                data_service.clear_test_run_data()
+        except Exception:
+            app.logger.exception("Failed to clear checkpoint after deferring report %s", report_id)
+        preview = None
+        try:
+            import report_service
+            preview = report_service.get_report_preview_data(report)
+        except Exception:
+            preview = report
+        return jsonify({"ok": True, "report": report, "preview": preview}), 200
+    except Exception as e:
+        app.logger.exception("Error deferring report approval")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
 @app.route("/api/data/members/<int:member_id>/unlock", methods=["POST"])
 def unlock_member_route(member_id):
     gate = _require_any_session_internal(
@@ -3200,16 +3195,13 @@ def unlock_member_route(member_id):
 @app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
 def reset_member_password_route(member_id):
     """Admin unlock/enable follow-up: set a temporary password; user must change it on next login."""
+    gate = _require_any_session_internal(
+        ["user-unlock", "user-manage", "user-enable"],
+        "Forbidden. Password reset requires unlock, enable, or profile management permission.",
+    )
+    if gate:
+        return gate
     try:
-        if "_require_any_session_internal" in globals():
-            gate = _require_any_session_internal(
-                ["user-unlock", "user-manage", "user-enable"],
-                "Forbidden. Password reset requires unlock, enable, or profile management permission.",
-            )
-            if gate:
-                return gate
-        elif not (_session_has_internal("user-unlock") or _session_has_internal("user-manage") or _session_has_internal("user-enable")):
-            return jsonify({"error": "Forbidden. Password reset requires unlock, enable, or profile management permission."}), 403
         before_member = data_service.get_member(member_id)
         if not before_member:
             return jsonify({"error": "Member not found"}), 404
@@ -3235,42 +3227,32 @@ def reset_member_password_route(member_id):
             cur = data_service.get_current_user() or {}
             data_service.save_member(update, acting_user_id=cur.get("id"))
             updated = data_service.get_member(member_id) or update
-            if hasattr(data_service, "_set_creation_password_commitment"):
-                m2 = data_service.get_member(member_id)
-                if m2:
-                    m2["mustChangePassword"] = True
-                    data_service._set_creation_password_commitment(m2, new_pwd)
-                    data_service._save_member_record(m2)
-                    updated = m2
+        actor = _audit_actor()
         uname = updated.get("username") or updated.get("name") or ""
-        cur = data_service.get_current_user() or {}
-        actor_name = (cur.get("username") or cur.get("name") or "").strip() or "--"
-        detail = "Temporary password set for {} by {} (user must change on next login)".format(uname, actor_name)
-        try:
-            if "_audit_event" in globals():
-                _audit_event(
-                    action="Password reset",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details=detail,
-                    target_user=uname,
-                )
-            elif "_audit" in globals():
-                _audit(actor_name, cur.get("role"), "Password reset", detail)
-        except Exception:
-            app.logger.exception("audit temp password reset failed")
-        safe = data_service.sanitize_member_for_client(updated) if hasattr(data_service, "sanitize_member_for_client") else dict(updated)
-        if isinstance(safe, dict):
-            safe.pop("password", None)
+        sig = {
+            "mode": "session",
+            "username": (actor.get("user") or "").strip() or "--",
+            "role": (actor.get("role") or "").strip() or "--",
+        }
+        _audit_event(
+            action="Password reset",
+            outcome="success",
+            entity_type="member",
+            entity_id=member_id,
+            entity_name=uname,
+            details="Temporary password set for {} by {} (user must change on next login)".format(
+                uname, actor.get("user") or "--"
+            ),
+            target_user=uname,
+            signature=sig,
+        )
+        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
         return jsonify({"success": True, "member": safe, "mustChangePassword": True}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
-
 
 
 @app.route("/api/data/members/<int:member_id>/enable", methods=["POST"])
@@ -4141,17 +4123,13 @@ def approval_verify():
                 return jsonify({"ok": False, "error": "Username and password are required"}), 400
             verifier = data_service.authenticate_user(username, password)
             if not verifier:
-                _af = _approval_verify_actor_fields(username, method="credentials")
                 _audit_event(
                     action="Approval verification",
                     outcome="failed",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="{} tried to approve but credentials were invalid".format(username or "--"),
-                    target_user=_af["target_user"],
-                    signature=_af["signature"],
-                    actor_user=_af["actor_user"],
-                    actor_role=_af["actor_role"],
+                    details="Invalid credentials",
+                    target_user=username,
                     extra={"purpose": purpose, "attemptedUser": username, "method": "credentials"},
                 )
                 return jsonify({"ok": False, "error": "Invalid verifier username or password"}), 401
@@ -4191,11 +4169,8 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="{} tried to approve but account is not active".format(member.get("username") or "--"),
+                    details="Verifier account not active",
                     target_user=member.get("username") or "--",
-                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
-                    actor_user=member.get("username") or "--",
-                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
@@ -4205,11 +4180,8 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="{} tried to approve but biometric is disabled".format(member.get("username") or "--"),
+                    details="Verifier biometric disabled",
                     target_user=member.get("username") or "--",
-                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
-                    actor_user=member.get("username") or "--",
-                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Biometric login is disabled for this account"}), 403
@@ -4234,18 +4206,13 @@ def approval_verify():
         else:
             eligible = _approval_verifier_eligible_for_user_admin(verifier)
         if not eligible:
-            _vname = verifier.get("username") or username or "--"
-            _af = _approval_verify_actor_fields(_vname, verifier_role, method=method)
             _audit_event(
                 action="Approval verification",
                 outcome="denied",
                 entity_type="verification",
                 entity_name=purpose,
-                details="{} tried to approve but does not have approval permission".format(_vname),
-                target_user=_af["target_user"],
-                signature=_af["signature"],
-                actor_user=_af["actor_user"],
-                actor_role=_af["actor_role"],
+                details="Verifier lacks required permission",
+                target_user=verifier.get("username") or username,
                 extra={"purpose": purpose, "verifierRole": verifier_role, "method": method},
             )
             return jsonify({"ok": False, "error": "Verifier does not have permission for this approval"}), 403
@@ -4260,18 +4227,15 @@ def approval_verify():
                         outcome="denied",
                         entity_type="verification",
                         entity_name=purpose,
-                        details="{} tried to approve but account is not active".format(verifier.get("username") or username or "--"),
+                        details="Verifier account not active",
                         target_user=verifier.get("username") or username,
-                        signature={"mode": method, "username": verifier.get("username") or username or "--", "role": verifier_role},
-                        actor_user=verifier.get("username") or username,
-                        actor_role=verifier_role,
                         extra={"purpose": purpose, "method": method},
                     )
                     return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
-
         self_err = _approval_verify_self_approval_blocked(purpose, verifier, payload)
         if self_err:
             return jsonify({"ok": False, "error": self_err}), 403
+
 
         token, token_payload = _issue_approval_verify_token(
             verifier, purpose, report_type=report_type_for_verify if purpose == "report" else None
@@ -4296,8 +4260,6 @@ def approval_verify():
             details=verify_detail,
             target_user=vname,
             signature={"mode": method, "username": vname, "role": verifier_role},
-            actor_user=vname,
-            actor_role=verifier_role,
             extra={"purpose": purpose, "method": method, "verifierUsername": vname, "verifierName": vdisplay},
         )
         # Visible User-column row for the person who approved (compliance).

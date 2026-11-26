@@ -365,6 +365,7 @@ function saveEditedMember() {
             if (!member) throw new Error('Member not found');
             member.name = fullName;
             member.username = username;
+            if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
             var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
             if (!groupMeta && !isSelf) {
                 showAppModal('Select a profile power for this member.', modalTitle);
@@ -382,9 +383,16 @@ function saveEditedMember() {
             var savedAllowList = null;
             if (_editingMemberPermissionsActive && (isSelf || sessionCanAssignFeatureOverrides())) {
                 var overrides = _addMemberFeatureOverrides || { allow: [], deny: [] };
+                if ((!overrides.allow || !overrides.allow.length) && groupMeta && groupMeta.allow && groupMeta.allow.length) {
+                    overrides = { allow: groupMeta.allow.slice(), deny: [] };
+                    _addMemberFeatureOverrides = overrides;
+                }
                 savedAllowList = (overrides.allow || []).slice();
                 if (savedAllowList.length < 1) {
-                    showModalCompat('Select at least one user functionality to continue.', modalTitle);
+                    showModalCompat(
+                        'This profile power has no permission cards. Edit it in Settings → Profile Powers (include Recipes if needed), then select it again.',
+                        modalTitle
+                    );
                     return Promise.reject(new Error('permissions'));
                 }
                 member.featureOverrides = { allow: savedAllowList, deny: [] };
@@ -850,23 +858,30 @@ function saveNewMember() {
         return;
     }
 
+    // Selecting a Profile Power must apply its cards before validation (recipes/powers live on the group).
+    if (typeof applySelectedUserGroupToMemberForm === 'function') applySelectedUserGroupToMemberForm();
+
+    var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
+    if (!groupMeta) {
+        showAppModal('Select a profile power for this member.', 'Add Member');
+        return;
+    }
     var overrides = _addMemberFeatureOverrides || { allow: [], deny: [] };
+    if ((!overrides.allow || !overrides.allow.length) && groupMeta.allow && groupMeta.allow.length) {
+        overrides = { allow: groupMeta.allow.slice(), deny: [] };
+        _addMemberFeatureOverrides = overrides;
+    }
     var hasOverrides = (overrides.allow && overrides.allow.length) || (overrides.deny && overrides.deny.length);
     if (hasOverrides && !sessionCanAssignFeatureOverrides()) {
         showModalCompat('You do not have permission to assign permission cards when creating a member.', 'Add Member');
         return;
     }
-    if (typeof _addMemberPermissionsPanelShouldShow === 'function' && _addMemberPermissionsPanelShouldShow()) {
-        var allowList = (overrides.allow && overrides.allow.length) ? overrides.allow : [];
-        if (allowList.length < 1) {
-            showModalCompat('Select at least one user functionality to continue.', 'Add Member');
-            return;
-        }
-    }
-
-    var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
-    if (!groupMeta) {
-        showAppModal('Select a profile power for this member.', 'Add Member');
+    var allowList = (overrides.allow && overrides.allow.length) ? overrides.allow : [];
+    if (allowList.length < 1) {
+        showModalCompat(
+            'This profile power has no permission cards. Edit it in Settings → Profile Powers (include Recipes if needed), then select it again.',
+            'Add Member'
+        );
         return;
     }
     role = groupMeta.name;
@@ -1074,125 +1089,6 @@ function renderMembersView() {
     renderTable('disabled-members-table-body', 'disabled-members-empty-state', disabled, { style: 'disabled' });
 }
 
-
-function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
-    opts = opts || {};
-    window._adminUnlockMemberId = memberId;
-    window._passwordResetScreenMode = 'admin-unlock';
-    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
-    window._adminTempPasswordContext = opts.context || 'unlock';
-    window._mandatoryPasswordResetPending = false;
-    var titleEl = document.getElementById('password-reset-page-title');
-    var subEl = document.getElementById('password-reset-page-subtitle');
-    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    var cancelBtn = document.getElementById('password-reset-cancel-btn');
-    if (titleEl) titleEl.textContent = 'Set Temporary Password';
-    if (subEl) {
-        subEl.textContent = (opts.context === 'enable')
-            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
-            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
-    }
-    if (oldWrap) oldWrap.style.display = 'none';
-    if (cancelBtn) {
-        cancelBtn.style.display = '';
-        cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
-    }
-    if (typeof goToPage === 'function') goToPage('password-expired-reset');
-    setTimeout(function () {
-        var userEl = document.getElementById('expired-reset-username');
-        var oldEl = document.getElementById('expired-reset-old-password');
-        var newEl = document.getElementById('expired-reset-new-password');
-        var confEl = document.getElementById('expired-reset-confirm-password');
-        if (userEl) userEl.value = username || '';
-        if (oldEl) oldEl.value = '';
-        if (newEl) newEl.value = '';
-        if (confEl) confEl.value = '';
-        if (newEl && typeof newEl.focus === 'function') newEl.focus();
-    }, 60);
-}
-
-function cancelAdminUnlockPasswordReset() {
-    var mid = window._adminUnlockMemberId;
-    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
-    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (oldWrap) oldWrap.style.display = '';
-    var cancelBtn = document.getElementById('password-reset-cancel-btn');
-    if (cancelBtn) cancelBtn.style.display = 'none';
-    window._passwordResetScreenMode = '';
-    window._adminUnlockMemberId = null;
-    window._adminTempPasswordRestoreStatus = null;
-    window._adminTempPasswordContext = null;
-    // Restore prior status if admin cancels without setting a temporary password.
-    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
-        apiRequest(API_BASE + '/api/data/members/' + mid, {
-            method: 'PUT',
-            body: { id: mid, status: restoreStatus }
-        }).catch(function () { /* best effort */ }).then(function () {
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        });
-    } else if (typeof loadMembersAndRender === 'function') {
-        loadMembersAndRender();
-    }
-    if (typeof goToPage === 'function') goToPage('manage-members');
-}
-
-function submitAdminUnlockPasswordReset() {
-    var newEl = document.getElementById('expired-reset-new-password');
-    var confEl = document.getElementById('expired-reset-confirm-password');
-    var newPassword = newEl ? String(newEl.value || '') : '';
-    var confirmPassword = confEl ? String(confEl.value || '') : '';
-    var memberId = window._adminUnlockMemberId;
-    var show = (typeof showAppModal === 'function') ? showAppModal : alert;
-    if (!memberId) {
-        show('No unlocked member selected.', 'Set Temporary Password');
-        return;
-    }
-    if (!newPassword || !confirmPassword) {
-        show('Please fill all fields.', 'Set Temporary Password');
-        return;
-    }
-    if (newPassword !== confirmPassword) {
-        show('New Password and Confirm Password do not match.', 'Set Temporary Password');
-        return;
-    }
-    if (typeof getStrongPasswordError === 'function') {
-        var passwordError = getStrongPasswordError(newPassword);
-        if (passwordError) {
-            show(passwordError, 'Set Temporary Password');
-            return;
-        }
-    }
-    var headers = { 'Content-Type': 'application/json' };
-    if (window.currentUser && window.currentUser.role) headers['X-User-Role'] = window.currentUser.role;
-    if (window.currentUser && window.currentUser.name) headers['X-User-Name'] = window.currentUser.name;
-    if (window.currentUser && window.currentUser.username) headers['X-User-Username'] = window.currentUser.username;
-    fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/data/members/' + memberId + '/reset-password', {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({ password: newPassword, confirmPassword: confirmPassword })
-    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, body: b }; }); })
-      .then(function (res) {
-        if (res.ok) {
-            var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-            if (oldWrap) oldWrap.style.display = '';
-            var cancelBtn = document.getElementById('password-reset-cancel-btn');
-            if (cancelBtn) cancelBtn.style.display = 'none';
-            window._passwordResetScreenMode = '';
-            window._adminUnlockMemberId = null;
-            window._adminTempPasswordRestoreStatus = null;
-            window._adminTempPasswordContext = null;
-            show('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-            if (typeof goToPage === 'function') goToPage('manage-members');
-        } else {
-            show((res.body && (res.body.error || res.body.message)) || 'Password reset failed.', 'Set Temporary Password');
-        }
-    }).catch(function (err) {
-        show('Password reset failed: ' + (err && err.message ? err.message : 'Network error'), 'Set Temporary Password');
-    });
-}
-
-
 function unlockMember(id) {
     if (!id) return;
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
@@ -1206,17 +1102,17 @@ function unlockMember(id) {
     var confirmFn = (typeof showConfirmModal === 'function') ? showConfirmModal : (typeof showConfirmModalCompat === 'function' ? showConfirmModalCompat : null);
     function proceed(ok) {
         if (!ok) return;
+        var member = null;
+        var rows = Array.isArray(membersCache) ? membersCache : [];
+        for (var ui = 0; ui < rows.length; ui++) {
+            if (rows[ui] && Number(rows[ui].id) === Number(id)) { member = rows[ui]; break; }
+        }
+        var username = member ? String(member.username || member.name || '').trim() : '';
         apiRequest(API_BASE + '/api/data/members/' + id + '/unlock', { method: 'POST' })
             .then(function () {
                 loadMembersAndRender();
-                var member = null;
-                var username = '';
-                if (Array.isArray(membersCache)) {
-                    var found = membersCache.find(function (m) { return Number(m.id) === Number(id); });
-                    username = found ? found.username : '';
-                }
                 if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username);
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'locked', context: 'unlock' });
                 } else {
                     show('Account unlocked. Set a temporary password for this user.', 'Unlock');
                 }

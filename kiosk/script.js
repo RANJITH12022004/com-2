@@ -1,3 +1,27 @@
+
+function onFactoryInstallationDateDisplayInput() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var raw = String(disp.value || '').trim();
+    var m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (!m) return;
+    var dd = String(m[1]).padStart(2, '0');
+    var mm = String(m[2]).padStart(2, '0');
+    var yyyy = m[3];
+    iso.value = yyyy + '-' + mm + '-' + dd;
+}
+
+function syncFactoryInstallationDateDisplayFromIso() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var v = String(iso.value || '').trim();
+    var m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return;
+    disp.value = m[3] + '/' + m[2] + '/' + m[1];
+}
+
     // Disable zoom shortcuts
 document.addEventListener('wheel', function (e) { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 document.addEventListener('keydown', function (e) {
@@ -704,8 +728,6 @@ function goBack() {
         } else if (window._passwordResetScreenMode === 'admin-unlock') {
             window._passwordResetScreenMode = '';
             window._adminUnlockMemberId = null;
-            window._adminTempPasswordRestoreStatus = null;
-            window._adminTempPasswordContext = null;
             goToPage('manage-members');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         } else {
@@ -1545,6 +1567,8 @@ function getRecipeFromForm() {
     }
     const productName = document.getElementById('recipe-product-name')?.value || '';
     const batchNumber = document.getElementById('recipe-batch-number')?.value || '';
+    const batchSizeRaw = document.getElementById('recipe-batch-size')?.value;
+    const batchSize = (batchSizeRaw != null && String(batchSizeRaw).trim() !== '' && !isNaN(parseInt(batchSizeRaw, 10))) ? parseInt(batchSizeRaw, 10) : null;
     const sampleSize = document.getElementById('sample-size')?.value || '';
     const parameters = {};
     const parameterSamples = {};
@@ -1614,6 +1638,7 @@ function getRecipeFromForm() {
         id: Date.now(),
         productName: productName,
         batchNumber: batchNumber,
+        batchSize: batchSize,
         sampleSize: (() => { const n = parseInt(sampleSize, 10); return isNaN(n) ? 1 : Math.min(Math.max(n, 1), 100); })(),
         parameters: parameters,
         parameterSamples: parameterSamples,
@@ -4527,6 +4552,7 @@ function closeBatchNumberModal() {
 // Confirm batch number and load recipe
 function confirmBatchNumberAndLoad() {
     const batchInput = document.getElementById('load-recipe-batch-input');
+    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
     
     if (!batchInput || !batchInput.value.trim()) {
         kioskAlert('Please enter a batch number');
@@ -8073,6 +8099,7 @@ function showProfilePasswordResetScreen(username) {
 function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
     opts = opts || {};
     window._adminUnlockMemberId = memberId;
+    window._passwordExpiredUsername = username || '';
     window._passwordResetScreenMode = 'admin-unlock';
     window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
     window._adminTempPasswordContext = opts.context || 'unlock';
@@ -8094,6 +8121,7 @@ function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
     }
     if (typeof goToPage === 'function') goToPage('password-expired-reset');
     setTimeout(function () {
+        if (typeof _preparePasswordResetFields === 'function') _preparePasswordResetFields(username, null);
         var userEl = document.getElementById('expired-reset-username');
         var oldEl = document.getElementById('expired-reset-old-password');
         var newEl = document.getElementById('expired-reset-new-password');
@@ -8106,6 +8134,29 @@ function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
     }, 60);
 }
 
+function cancelAdminUnlockPasswordReset() {
+    var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    if (oldWrap) oldWrap.style.display = '';
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    window._passwordResetScreenMode = '';
+    window._adminUnlockMemberId = null;
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
+        apiRequest(API_BASE + '/api/data/members/' + mid, {
+            method: 'PUT',
+            body: { id: mid, status: restoreStatus }
+        }).catch(function () { /* best effort */ }).then(function () {
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        });
+    } else if (typeof loadMembersAndRender === 'function') {
+        loadMembersAndRender();
+    }
+    if (typeof goToPage === 'function') goToPage('manage-members');
+}
 
 function submitPasswordResetFromLoginPage() {
     if (typeof submitExpiredPasswordReset === 'function') return submitExpiredPasswordReset();
@@ -8159,8 +8210,6 @@ function submitExpiredPasswordReset() {
             if (res.ok) {
                 window._passwordResetScreenMode = '';
                 window._adminUnlockMemberId = null;
-                window._adminTempPasswordRestoreStatus = null;
-                window._adminTempPasswordContext = null;
                 kioskAlert('Temporary password set. The user must change it on next login.');
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
                 if (typeof goToPage === 'function') goToPage('manage-members');
@@ -8219,88 +8268,4 @@ function submitExpiredPasswordReset() {
             kioskAlert((res.body && (res.body.error || res.body.message)) || 'Password reset failed');
         }
       }).catch(function (e) { kioskAlert(e.message || 'Password reset failed'); });
-}
-
-
-var REPORT_APPROVAL_DEFER_SS_KEY = 'kioskReportApprovalDeferredIds';
-
-function loadDeferredReportApprovalIds() {
-    try {
-        var raw = sessionStorage.getItem(REPORT_APPROVAL_DEFER_SS_KEY);
-        if (!raw) return [];
-        var arr = JSON.parse(raw);
-        if (!Array.isArray(arr)) return [];
-        return arr.map(function (id) { return String(id); });
-    } catch (e) {
-        return [];
-    }
-}
-
-function saveDeferredReportApprovalIds(ids) {
-    try {
-        sessionStorage.setItem(REPORT_APPROVAL_DEFER_SS_KEY, JSON.stringify(ids || []));
-    } catch (e) { /* ignore */ }
-}
-
-function isReportApprovalDeferred(reportId, preview) {
-    var p = preview || window._lastReportPreview || {};
-    if (p && (p.approvalDeferred === true || p.approvalDeferred === 1 || String(p.approvalDeferred || '').toLowerCase() === 'true')) {
-        return true;
-    }
-    if (reportId == null) return false;
-    return loadDeferredReportApprovalIds().indexOf(String(reportId)) >= 0;
-}
-
-function markReportApprovalDeferred(reportId) {
-    if (reportId == null) return;
-    var sid = String(reportId);
-    var ids = loadDeferredReportApprovalIds();
-    if (ids.indexOf(sid) < 0) ids.push(sid);
-    saveDeferredReportApprovalIds(ids);
-}
-
-function clearReportApprovalDeferred(reportId) {
-    if (reportId == null) return;
-    var sid = String(reportId);
-    saveDeferredReportApprovalIds(loadDeferredReportApprovalIds().filter(function (id) {
-        return id !== sid;
-    }));
-}
-
-function clearAllDeferredReportApprovals() {
-    try {
-        sessionStorage.removeItem(REPORT_APPROVAL_DEFER_SS_KEY);
-    } catch (e) { /* ignore */ }
-}
-
-function deferReportApprovalLater() {
-    var preview = window._lastReportPreview || {};
-    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : preview.id;
-    if (rid == null || !isReportPendingApproval(preview)) return;
-    if (typeof isReportPreviewNavigationLocked === 'function' && !isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
-    markReportApprovalDeferred(rid);
-    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
-    if (typeof stopReportApprovalPoll === 'function') stopReportApprovalPoll();
-    if (typeof logAuditEvent === 'function') {
-        logAuditEvent(
-            'Report approval deferred',
-            'User chose Approve later | report id ' + rid,
-            { entityType: 'report', entityId: rid }
-        );
-    }
-    preview.approvalDeferred = true;
-    window._lastReportPreview = preview;
-    if (typeof applyReportPreviewLockUi === 'function') applyReportPreviewLockUi(preview);
-    if (typeof clearTestRunCheckpoint === 'function') clearTestRunCheckpoint();
-    if (typeof clearHardnessTestRunCheckpoint === 'function') clearHardnessTestRunCheckpoint();
-    if (typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
-        apiRequest(API_BASE + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
-            .then(function (data) {
-                if (data && data.preview) window._lastReportPreview = data.preview;
-            })
-            .catch(function () { /* local defer still applied */ });
-    }
-    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
-    if (typeof _suppressTestRunNavGuardOnce !== 'undefined') _suppressTestRunNavGuardOnce = true;
-    if (typeof goToPage === 'function') goToPage('reports');
 }
