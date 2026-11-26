@@ -1655,6 +1655,7 @@ def enable_member(member_id: int) -> Dict[str, Any]:
     if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
+    # Temp password + mustChangePassword are applied by reset-password after enable.
     m["failedAttempts"] = 0
     _save_member_record(m)
     return m

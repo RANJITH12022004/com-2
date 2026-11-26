@@ -1075,16 +1075,23 @@ function renderMembersView() {
 }
 
 
-function showAdminUnlockPasswordResetScreen(memberId, username) {
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
     window._adminUnlockMemberId = memberId;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
     window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (titleEl) titleEl.textContent = 'Set Temporary Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    }
     if (oldWrap) oldWrap.style.display = 'none';
     if (cancelBtn) {
         cancelBtn.style.display = '';
@@ -1106,17 +1113,20 @@ function showAdminUnlockPasswordResetScreen(memberId, username) {
 
 function cancelAdminUnlockPasswordReset() {
     var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     if (oldWrap) oldWrap.style.display = '';
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (cancelBtn) cancelBtn.style.display = 'none';
     window._passwordResetScreenMode = '';
     window._adminUnlockMemberId = null;
-    // Re-lock if admin cancels without setting a temporary password.
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    // Restore prior status if admin cancels without setting a temporary password.
     if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
         apiRequest(API_BASE + '/api/data/members/' + mid, {
             method: 'PUT',
-            body: { id: mid, status: 'locked' }
+            body: { id: mid, status: restoreStatus }
         }).catch(function () { /* best effort */ }).then(function () {
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         });
@@ -1169,6 +1179,8 @@ function submitAdminUnlockPasswordReset() {
             if (cancelBtn) cancelBtn.style.display = 'none';
             window._passwordResetScreenMode = '';
             window._adminUnlockMemberId = null;
+            window._adminTempPasswordRestoreStatus = null;
+            window._adminTempPasswordContext = null;
             show('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
             if (typeof goToPage === 'function') goToPage('manage-members');
@@ -1303,7 +1315,11 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                show('Account enabled.', 'Enable');
+                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
+                } else {
+                    show('Account enabled. Set a temporary password for this user.', 'Enable');
+                }
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });

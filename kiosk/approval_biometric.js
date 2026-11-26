@@ -1670,6 +1670,9 @@ function enrollMemberBiometric() {
     }).then(function () {
         if (_biometricEnrollCancelled) return;
         var commitP = Promise.resolve(null);
+        var enableDraftEnroll = window._pendingEnableMemberDraft || null;
+        var enableIdEnroll = enableDraftEnroll && enableDraftEnroll.memberId != null ? enableDraftEnroll.memberId : null;
+        var enableUserEnroll = enableDraftEnroll ? String(enableDraftEnroll.username || '').trim() : '';
         if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
             commitP = commitPendingEnableMemberDraft();
         } else if (typeof commitPendingNewMemberDraft === 'function' &&
@@ -1680,6 +1683,13 @@ function enrollMemberBiometric() {
             hideBiometricProgressOverlay();
             _addMemberLastSavedId = null;
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+                window._biometricEnrollReturnPage = null;
+                window._biometricEnrollSuccessTitle = null;
+                window._biometricEnrollSuccessMessage = null;
+                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
+                return;
+            }
             var title = window._biometricEnrollSuccessTitle || 'Register Fingerprint';
             var msg = window._biometricEnrollSuccessMessage || 'Fingerprint enrolled successfully.';
             showAppModal(msg, title);
@@ -1945,7 +1955,11 @@ function _populateMemberBiometricSummary(member) {
 
 function skipMemberBiometricEnrollment() {
     var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
+    
     var isEnable = !!(window._pendingEnableMemberDraft);
+    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' ? _pendingEnableMemberDraft : null)) : null;
+    var enableIdForTemp = enableDraftForTemp && enableDraftForTemp.memberId != null ? enableDraftForTemp.memberId : null;
+    var enableUserForTemp = enableDraftForTemp ? String(enableDraftForTemp.username || '').trim() : '';
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
     var commit = Promise.resolve(null);
     if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
@@ -1958,6 +1972,10 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+            showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
+            return;
+        }
         var title = isEnable ? 'Enable' : 'Add Member';
         var msg = isEnable ? 'Account enabled.' : 'Member saved successfully.';
         show(msg, title);

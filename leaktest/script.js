@@ -460,16 +460,23 @@ function cancelProfilePasswordChange() {
     goToPage('user-profile');
 }
 
-function showAdminUnlockPasswordResetScreen(memberId, username) {
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
     window._adminUnlockMemberId = memberId;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
     window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (titleEl) titleEl.textContent = 'Set Temporary Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    }
     if (oldWrap) oldWrap.style.display = 'none';
     if (cancelBtn) {
         cancelBtn.style.display = '';
@@ -492,17 +499,20 @@ function showAdminUnlockPasswordResetScreen(memberId, username) {
 
 function cancelAdminUnlockPasswordReset() {
     var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     if (oldWrap) oldWrap.style.display = '';
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (cancelBtn) cancelBtn.style.display = 'none';
     window._passwordResetScreenMode = '';
     window._adminUnlockMemberId = null;
-    // Re-lock if admin cancels without setting a temporary password.
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    // Restore prior status if admin cancels without setting a temporary password.
     if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
         apiRequest(API_BASE + '/api/data/members/' + mid, {
             method: 'PUT',
-            body: { id: mid, status: 'locked' }
+            body: { id: mid, status: restoreStatus }
         }).catch(function () { /* best effort */ }).then(function () {
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         });
@@ -557,6 +567,8 @@ function submitAdminUnlockPasswordReset() {
             if (cancelBtn) cancelBtn.style.display = 'none';
             window._passwordResetScreenMode = '';
             window._adminUnlockMemberId = null;
+            window._adminTempPasswordRestoreStatus = null;
+            window._adminTempPasswordContext = null;
             show('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
             if (typeof goToPage === 'function') goToPage('manage-members');
@@ -3482,7 +3494,11 @@ function skipMemberBiometricEnrollment() {
     var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
     var isEdit = !!(!((typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft) || window._pendingNewMemberDraft)
         && ((typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft) || window._pendingEditMemberDraft));
+    
     var isEnable = !!(window._pendingEnableMemberDraft);
+    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' ? _pendingEnableMemberDraft : null)) : null;
+    var enableIdForTemp = enableDraftForTemp && enableDraftForTemp.memberId != null ? enableDraftForTemp.memberId : null;
+    var enableUserForTemp = enableDraftForTemp ? String(enableDraftForTemp.username || '').trim() : '';
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
     var commit = Promise.resolve(null);
     if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
@@ -3498,6 +3514,10 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+            showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
+            return;
+        }
         var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
         var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
         show(msg, title);
@@ -3616,6 +3636,9 @@ function enrollMemberBiometric() {
         var commitP = (typeof commitAllPendingMemberDrafts === 'function')
             ? commitAllPendingMemberDrafts(bioMeta)
             : Promise.resolve(null);
+        var enableDraftEnroll = window._pendingEnableMemberDraft || null;
+        var enableIdEnroll = enableDraftEnroll && enableDraftEnroll.memberId != null ? enableDraftEnroll.memberId : null;
+        var enableUserEnroll = enableDraftEnroll ? String(enableDraftEnroll.username || '').trim() : '';
         return commitP.then(function () {
             if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
                 return commitPendingEnableMemberDraft();
@@ -3628,6 +3651,10 @@ function enrollMemberBiometric() {
             window._biometricEnrollSuccessTitle = null;
             window._biometricEnrollSuccessMessage = null;
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
+                return;
+            }
             showAppModal(successMsg, successTitle);
             goToPage(returnPage);
         });
@@ -5416,7 +5443,11 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                show('Account enabled.', 'Enable');
+                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
+                } else {
+                    show('Account enabled. Set a temporary password for this user.', 'Enable');
+                }
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });

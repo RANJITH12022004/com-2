@@ -704,6 +704,8 @@ function goBack() {
         } else if (window._passwordResetScreenMode === 'admin-unlock') {
             window._passwordResetScreenMode = '';
             window._adminUnlockMemberId = null;
+            window._adminTempPasswordRestoreStatus = null;
+            window._adminTempPasswordContext = null;
             goToPage('manage-members');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
         } else {
@@ -8068,16 +8070,23 @@ function showProfilePasswordResetScreen(username) {
     }, 350);
 }
 
-function showAdminUnlockPasswordResetScreen(memberId, username) {
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
     window._adminUnlockMemberId = memberId;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
     window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (titleEl) titleEl.textContent = 'Set Temporary Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    }
     if (oldWrap) oldWrap.style.display = 'none';
     if (cancelBtn) {
         cancelBtn.style.display = '';
@@ -8150,6 +8159,8 @@ function submitExpiredPasswordReset() {
             if (res.ok) {
                 window._passwordResetScreenMode = '';
                 window._adminUnlockMemberId = null;
+                window._adminTempPasswordRestoreStatus = null;
+                window._adminTempPasswordContext = null;
                 kioskAlert('Temporary password set. The user must change it on next login.');
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
                 if (typeof goToPage === 'function') goToPage('manage-members');

@@ -2452,17 +2452,17 @@ def unlock_member_route(member_id):
 
 @app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
 def reset_member_password_route(member_id):
-    """Admin unlock follow-up: set a temporary password; user must change it on next login."""
+    """Admin unlock/enable follow-up: set a temporary password; user must change it on next login."""
     try:
         if "_require_any_session_internal" in globals():
             gate = _require_any_session_internal(
-                ["user-unlock", "user-manage"],
-                "Forbidden. Password reset requires unlock or profile management permission.",
+                ["user-unlock", "user-manage", "user-enable"],
+                "Forbidden. Password reset requires unlock, enable, or profile management permission.",
             )
             if gate:
                 return gate
-        elif not (_session_has_internal("user-unlock") or _session_has_internal("user-manage")):
-            return jsonify({"error": "Forbidden. Password reset requires unlock or profile management permission."}), 403
+        elif not (_session_has_internal("user-unlock") or _session_has_internal("user-manage") or _session_has_internal("user-enable")):
+            return jsonify({"error": "Forbidden. Password reset requires unlock, enable, or profile management permission."}), 403
         before_member = data_service.get_member(member_id)
         if not before_member:
             return jsonify({"error": "Member not found"}), 404
