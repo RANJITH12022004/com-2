@@ -10595,7 +10595,7 @@ function _setAddMemberPageMode(isEdit, isSelfEdit) {
         currentPwdEl.value = '';
         currentPwdEl.placeholder = 'Required only when changing password';
     }
-    if (roleContainer) roleContainer.style.display = isSelfEdit ? 'none' : '';
+    if (roleContainer) roleContainer.style.display = 'none';
     if (isSelfEdit) {
         var panel = document.getElementById('add-member-permissions-panel');
         if (panel) {

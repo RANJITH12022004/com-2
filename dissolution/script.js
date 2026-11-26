@@ -10316,7 +10316,7 @@ function _setAddMemberPageMode(isEdit, isSelfEdit) {
     });
     if (pwdLabel) pwdLabel.textContent = isEdit ? 'New Password (optional)' : 'Password';
     if (confirmPwdLabel) confirmPwdLabel.textContent = isEdit ? 'Confirm New Password (optional)' : 'Confirm Password';
-    if (roleContainer) roleContainer.style.display = isSelfEdit ? 'none' : '';
+    if (roleContainer) roleContainer.style.display = 'none';
     if (bioBtn) {
         var editUsername = userIdEl && userIdEl.value ? userIdEl.value.trim() : '';
         var showBio = !!(isEdit && typeof _canAdminEnrollMember === 'function' && _canAdminEnrollMember(editUsername) && !isSelfEdit);

@@ -10414,7 +10414,7 @@ function _setAddMemberPageMode(isEdit, isSelfEdit) {
     }
     if (pwdLabel) pwdLabel.textContent = isEdit ? 'New Password (optional)' : 'Password';
     if (confirmPwdLabel) confirmPwdLabel.textContent = isEdit ? 'Confirm New Password (optional)' : 'Confirm Password';
-    if (roleContainer) roleContainer.style.display = lockSelfAdminFields ? 'none' : '';
+    if (roleContainer) roleContainer.style.display = 'none';
     if (lockSelfAdminFields) {
         var panel = document.getElementById('add-member-permissions-panel');
         if (panel) {

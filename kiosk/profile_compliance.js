@@ -231,7 +231,7 @@ function _setAddMemberPageMode(isEdit, isSelfEdit) {
     }
     if (pwdLabel) pwdLabel.textContent = isEdit ? 'New Password (optional)' : 'Password';
     if (confirmPwdLabel) confirmPwdLabel.textContent = isEdit ? 'Confirm New Password (optional)' : 'Confirm Password';
-    if (roleContainer) roleContainer.style.display = isSelfEdit ? 'none' : '';
+    if (roleContainer) roleContainer.style.display = 'none';
     // Self-edit may change permission cards; keep the panel visible when assignable.
     if (typeof _refreshAddMemberPermissionsPanelVisibility === 'function') {
         _refreshAddMemberPermissionsPanelVisibility();

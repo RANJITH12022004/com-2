@@ -25,9 +25,18 @@ html {
 :root {
     --color-primary: #007AFF;
     --color-primary-hover: #4A9FFF;
+    --color-primary-light: #4A9FFF;
+    --color-secondary: #5856D6;
     --color-success: #22c55e;
     --color-danger: #ef4444;
     --color-warning: #f59e0b;
+    --color-purple: #AF52DE;
+    --color-teal: #5AC8FA;
+    --color-pink: #FF2D55;
+    --icon-home: #4ade80;
+    --icon-validate: #facc15;
+    --icon-reports: #c084fc;
+    --icon-settings: #fb923c;
     --icon-profile: #60a5fa;
     --icon-logout: #f87171;
     --bg-primary: #0f1419;
@@ -35,11 +44,13 @@ html {
     --bg-tertiary: #1c242d;
     --bg-elevated: #252d38;
     --bg-card: rgba(28, 34, 43, 0.95);
+    --bg-grouped: #1c242d;
     --glass-bg: rgba(21, 27, 35, 0.85);
     --glass-border: rgba(255, 255, 255, 0.08);
     --text-primary: #f1f5f9;
     --text-secondary: rgba(226, 232, 240, 0.7);
     --text-muted: rgba(148, 163, 184, 0.9);
+    --text-tertiary: rgba(148, 163, 184, 0.9);
     --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.35);
     --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
     --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
@@ -54,6 +65,7 @@ html {
     --radius-md: 14px;
     --radius-lg: 18px;
     --radius-xl: 22px;
+    --radius-full: 9999px;
     --transition-fast: 0.2s ease;
     --transition-normal: 0.25s ease;
     --transition-smooth: 0.35s cubic-bezier(0.4, 0, 0.2, 1);
