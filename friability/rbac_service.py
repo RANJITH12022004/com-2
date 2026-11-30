@@ -24,6 +24,27 @@ PERMISSION_CARD_KEYS = [
     "perm_export_approve",
 ]
 
+# Same wording as rbac.js PERMISSION_CARD_CATALOG.
+PERMISSION_CARD_LABELS: Dict[str, str] = {
+    "perm_test_access": "Test access",
+    "perm_test_report_approve": "Test report approval",
+    "perm_recipe_manage": "Manage recipes",
+    "perm_recipe_approve": "Recipe approval",
+    "perm_profile_admin": "Profile management",
+    "perm_validation_test": "Validation test access",
+    "perm_validation_report_approve": "Validation report approval",
+    "perm_datetime": "Edit date and time",
+    "perm_reports_view": "View and print reports",
+    "perm_audit_view": "View audit trails only",
+    "perm_export_usb": "Export reports and audit (USB)",
+    "perm_export_approve": "Export approval",
+}
+
+
+def _permission_card_labels(card_keys: List[str]) -> List[str]:
+    return [PERMISSION_CARD_LABELS.get(k, k) for k in card_keys]
+
+
 PERM_CARD_EXPAND: Dict[str, List[str]] = {
     "perm_test_access": ["quick-test", "recipe-test"],
     "perm_test_report_approve": ["test-report-approve"],

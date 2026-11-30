@@ -6454,6 +6454,13 @@ def biometric_enroll_capture():
         finalized = biometric_service.finalize_enroll(template_id) or {}
         _clear_enroll_session(username)
         if not finalized.get("ok"):
+            app.logger.warning(
+                "[BIOMETRIC] enroll finalize failed user=%s draft=%s code=%s err=%s",
+                username,
+                bool(draft_enroll or not member),
+                finalized.get("code"),
+                finalized.get("error"),
+            )
             if member:
                 _audit_event(
                     action="Biometric enroll",
@@ -6464,7 +6471,7 @@ def biometric_enroll_capture():
                     details=finalized.get("error") or "Unknown error",
                     target_user=username,
                     before=before_member,
-                    extra={"templateId": template_id},
+                    extra={"templateId": template_id, "code": finalized.get("code")},
                 )
             return jsonify(finalized if finalized else {"ok": False, "error": "Fingerprint enrollment failed"}), 400
 

@@ -84,173 +84,6 @@ _thermal_port = None
 _thermal_baud = None
 
 
-THERMAL_RASTER_WIDTH = 384  # 58mm ESC/POS paper width (multiple of 8)
-THERMAL_LOGO_PRINT_WIDTH = 240  # Centered — not full-bleed
-_ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
-_THERMAL_LOGO_CANDIDATES = (
-    _ASSETS_DIR / "rle_logo.png",
-    _ASSETS_DIR / "rle_logo_nobg.png",
-    _ASSETS_DIR / "imiages" / "rle_logo.png",
-    _ASSETS_DIR / "apple-touch-icon.png",
-    _ASSETS_DIR / "imiages" / "apple-touch-icon.png",
-)
-_LOGO_BIN_PATH = _ASSETS_DIR / "rle_logo_thermal.bin"
-_thermal_logo_raster_cache = None
-_thermal_logo_raster_mtime = None
-
-try:
-    from PIL import Image as _PILImage
-except ImportError:
-    _PILImage = None
-
-
-def _resolve_thermal_logo_path():
-    for path in _THERMAL_LOGO_CANDIDATES:
-        try:
-            if path.is_file():
-                return path
-        except OSError:
-            continue
-    return None
-
-
-def _pil_to_escpos_raster(img, width_pixels: int) -> bytes:
-    """Convert a PIL image to ESC/POS GS v 0 raster bytes (width multiple of 8)."""
-    if _PILImage is None:
-        raise RuntimeError("Pillow (PIL) is required for thermal logo printing")
-    width_pixels = max(8, int(width_pixels) - (int(width_pixels) % 8))
-    if img.mode != "L":
-        img = img.convert("L")
-    w, h = img.size
-    if w != width_pixels:
-        new_h = max(1, int(round(h * (width_pixels / float(w)))))
-        img = img.resize((width_pixels, new_h), _PILImage.NEAREST)
-        w, h = img.size
-    bw = img.point(lambda p: 0 if p > 160 else 1, "1")
-    m = 0
-    xL = (w // 8) & 0xFF
-    xH = ((w // 8) >> 8) & 0xFF
-    yL = h & 0xFF
-    yH = (h >> 8) & 0xFF
-    header = bytes([0x1D, 0x76, 0x30, m, xL, xH, yL, yH])
-    row_bytes = w // 8
-    raw = bw.tobytes()
-    out = bytearray(header)
-    for row in range(h):
-        start = row * row_bytes
-        out.extend(raw[start : start + row_bytes])
-    return bytes(out)
-
-
-def _build_centered_thermal_logo_raster(
-    logo_path,
-    *,
-    paper_width: int = THERMAL_RASTER_WIDTH,
-    logo_width: int = THERMAL_LOGO_PRINT_WIDTH,
-) -> bytes:
-    """Trim, scale with NEAREST, center on paper — clean mono thermal logo."""
-    if _PILImage is None:
-        raise RuntimeError("Pillow (PIL) is required for thermal logo printing")
-    paper_width = max(8, int(paper_width) - (int(paper_width) % 8))
-    logo_width = max(8, int(logo_width) - (int(logo_width) % 8))
-    logo_width = min(logo_width, paper_width)
-
-    src = _PILImage.open(logo_path)
-    src.load()
-
-    if src.mode in ("1", "L"):
-        mono = src.convert("L")
-    else:
-        rgba = src.convert("RGBA")
-        gray = _PILImage.new("L", rgba.size, 255)
-        px = rgba.load()
-        gp = gray.load()
-        w0, h0 = rgba.size
-        for y in range(h0):
-            for x in range(w0):
-                r, g, b, a = px[x, y]
-                if a < 20:
-                    continue
-                if r < 50 and g < 55 and b < 70:
-                    continue
-                if (r + g + b) < 90:
-                    continue
-                if (r + g + b) > 120 or max(r, g, b) > 100:
-                    gp[x, y] = 0
-        mono = gray
-
-    inv = _PILImage.eval(mono, lambda p: 255 - p)
-    bbox = inv.getbbox()
-    if bbox:
-        mono = mono.crop(bbox)
-
-    mono = mono.point(lambda p: 0 if p < 160 else 255)
-    new_h = max(1, int(round(mono.height * (logo_width / float(max(1, mono.width))))))
-    mono = mono.resize((logo_width, new_h), _PILImage.NEAREST)
-
-    canvas = _PILImage.new("L", (paper_width, mono.height), 255)
-    ox = max(0, (paper_width - logo_width) // 2)
-    canvas.paste(mono, (ox, 0))
-    return _pil_to_escpos_raster(canvas, paper_width)
-
-
-def _thermal_logo_raster_bytes():
-    """Cached ESC/POS raster for thermal header logo."""
-    global _thermal_logo_raster_cache, _thermal_logo_raster_mtime
-    if _PILImage is None:
-        _log.warning("Pillow not installed; thermal logo skipped")
-        return None
-    path = _resolve_thermal_logo_path()
-    if path is None:
-        _log.warning("Thermal logo missing (checked rle_logo.png, apple-touch-icon.png)")
-        return None
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        return None
-    if _thermal_logo_raster_cache is not None and _thermal_logo_raster_mtime == mtime:
-        return _thermal_logo_raster_cache
-    try:
-        raster = _build_centered_thermal_logo_raster(path)
-        _thermal_logo_raster_cache = raster
-        _thermal_logo_raster_mtime = mtime
-        return raster
-    except Exception as e:
-        _log.warning("Thermal logo raster failed: %s", e)
-        return None
-
-
-def _strip_thermal_logo_marker(text: str) -> str:
-    return "\n".join(
-        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        if str(ln).strip() != "[LOGO]"
-    )
-
-
-def _send_thermal_logo(ser, baud: int) -> bool:
-    """Send centered RLE/Rise Lab logo raster for thermal headers."""
-    try:
-        raster = _thermal_logo_raster_bytes()
-        if not raster and _LOGO_BIN_PATH.is_file():
-            raster = _LOGO_BIN_PATH.read_bytes()
-        if not raster:
-            return False
-        chunk_size = 512 if baud <= 9600 else 1024
-        pause = 0.08 if baud <= 9600 else 0.05
-        for i in range(0, len(raster), chunk_size):
-            ser.write(raster[i : i + chunk_size])
-            ser.flush()
-            if i + chunk_size < len(raster):
-                time.sleep(pause)
-        ser.write(b"\n")
-        ser.flush()
-        time.sleep(0.05)
-        return True
-    except Exception:
-        return False
-
-
-
 def init(config):
     global _config, _a4_port, _a4_baud, _thermal_port, _thermal_baud
     _config = dict(config)
@@ -1164,6 +997,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 f"Test No: {derived.get('testNumber', '--')}",
                 f"Product: {recipe.get('productName', td.get('productName', 'N/A'))}",
                 f"Batch: {recipe.get('batchNumber', td.get('batchNumber', 'N/A'))}",
+                f"AR No: {(recipe.get('arNumber') or td.get('arNumber') or 'N/A') or 'N/A'}",
                 f"Operator: {operator}",
                 f"Test Type: {derived.get('testType', '--')}",
                 f"Test Method: {derived.get('testMethod', '--')}",
@@ -1198,6 +1032,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 ("Test No", derived.get("testNumber", "--")),
                 ("Product", recipe.get("productName", td.get("productName", "N/A"))),
                 ("Batch", recipe.get("batchNumber", td.get("batchNumber", "N/A"))),
+                ("AR No", (recipe.get("arNumber") or td.get("arNumber") or "N/A") or "N/A"),
                 ("Operator", operator),
                 ("Test Type", derived.get("testType", "--")),
                 ("Test Method", derived.get("testMethod", "--")),
@@ -1208,7 +1043,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 ("Completed", _format_ts_readable(ts_end)),
                 ("Test Status", status_label),
             ]
-            # Comments appended full-width below (avoid truncation in two-column layout).
+            # Comments appended full-width below (avoid truncation in two-column pairs).
             _append_two_column_pairs(lines, info_pairs, width)
             if comments not in (None, ""):
                 lines.append("Comments: " + str(comments))
@@ -1333,8 +1168,7 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_thermal_logo(ser, baud)
-            _send_text_to_thermal(ser, _strip_thermal_logo_marker(data.decode("utf-8", errors="replace")), baud)
+            _send_text_to_thermal(ser, data.decode("utf-8", errors="replace"), baud)
             time.sleep(0.5)
             return {"success": True, "port": port}
         finally:
@@ -1381,8 +1215,7 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_thermal_logo(ser, baud)
-            _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
+            _send_text_to_thermal(ser, text, baud)
             time.sleep(0.5)
             return {"success": True, "port": port}
         finally:
@@ -1410,6 +1243,7 @@ def _format_recipe_text(recipe_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
         sep_dash if thermal else "",
         f"Product: {recipe_data.get('productName', recipe_data.get('name', 'N/A'))}",
         f"Batch: {recipe_data.get('batchNumber', 'N/A')}",
+        f"AR No: {(recipe_data.get('arNumber') or 'N/A') or 'N/A'}",
         f"Unit: {recipe_data.get('unit', 'N/A')}",
         sep,
     ]
@@ -1459,8 +1293,7 @@ def print_recipe_thermal(recipe_data: Dict[str, Any], printer_port: Optional[str
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_thermal_logo(ser, baud)
-            _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
+            _send_text_to_thermal(ser, text, baud)
             time.sleep(0.5)
             return {"success": True, "port": port}
         finally:

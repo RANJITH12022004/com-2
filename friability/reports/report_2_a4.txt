@@ -1,39 +1,33 @@
-======================================================================
-                       TAP DENSITY TEST REPORT                        
-======================================================================
-Company: RAM
-Model No: THYY
-Serial No: THY
-Location: dd
-Instrument ID: qq
-Last Val: 18-05-2026
-Next Val Due: 18-08-2026
+Raise lab Equipment
+Friability Test Report
+================================================================================
+General Information:
+Company Name: RAM                         Instrument Model No.: THYY            
+Instrument Serial No.: THY                Instrument ID.: qq                    
+================================================================================
+Product and In-Process Test Parameter Information:
+Product Code: TEST                        Test Method: Count                    
+Batch No.: dfyvh                          AR No: N/A                            
+Rotation: 1210                            RPM: 300                              
+Duration: 00:02:20                        Test Start Date: 18/05/2026           
+Test Start Time: 17:32:59                 
+================================================================================
+In-Process Test Data:
+Sr Drum    W1(gm)  W2(gm) Diff(gm)  %Friab AccLim(%)      Results
+-----------------------------------------------------------------
+01 Drum 1      --      --       --      -- N/A            --     
+02 Drum 2      --      --       --      -- N/A            --     
+================================================================================
+In-Process Test Completion Details:
+Test Completed Date: 18/05/2026           Test Completed Time: 17:35:20         
+Test Status: Aborted                      Comment: --                           
+================================================================================
+User Details:
+Username: Factory                         User ID: RLERLT                       
+Approved By: --                           User ID: --                           
+Printed By: --                            User ID: --                           
+Printed Date: --                          Printed Time: --                      
 
-Product: TEST
-Batch: dfyvh
-Test Start: 18/05/2026 17:32:59
-Completed: 18/05/2026 17:35:20
-Test Status: Aborted
-Test Duration: 140 s
-
-======================================================================
-TEST DATA
-----------------------------------------------------------------------
- S    Vol(ml)      dVol       Bulk        Tap
-----------------------------------------------------------------------
- 1         20         0         10         10
- 2         20         0         10         10
-----------------------------------------------------------------------
-
-======================================================================
-STATISTICS
-N/A
-**********************************************************************
-
-Operated by: Factory
-Employee ID: RLERLT
-Approval Result: --
-Approved By: --
-Approved At: --
-Approval Remarks:
+Page No. 1 of 1
+----------------******************---------------
 

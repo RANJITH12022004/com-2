@@ -134,9 +134,13 @@ var SCREEN_FEATURE_MAP = {
   login: 'login',
   home: 'dashboard',
   'quick-test': 'quick-test',
+  'quick-test-steps': 'quick-test',
   'test-run': 'recipe-test',
   'manage-recipes': 'recipe-manage',
   'create-recipe-step1': 'recipe-manage',
+  'create-recipe-step2': 'recipe-manage',
+  // Tolerance is Create Recipe only; see checkNavigationAccess OR-gate.
+  'friability-tolerance': 'recipe-manage',
   reports: 'reports-view',
   'report-preview': 'reports-view',
   'view-recipes': 'recipe-list',
@@ -378,8 +382,21 @@ function checkNavigationAccess(screenId) {
     var mode = (typeof window !== 'undefined' && window.recipeListMode) ? window.recipeListMode : 'manage';
     featureKey = mode === 'load' ? 'recipe-test' : 'recipe-manage';
   }
+  // Set Tolerance is Create Recipe only.
+  if (screenId === 'friability-tolerance') {
+    var subject = userObj || role;
+    return canAccess(subject, 'recipe-manage')
+      || canAccess(subject, 'recipe-edit');
+  }
   if (screenId === 'validate') {
     return canAccessValidationOrCalibration(typeof userObj !== 'undefined' && userObj ? userObj : (typeof user !== 'undefined' ? user : null));
+  }
+  if (screenId === 'reports') {
+    var subject = userObj || role;
+    return canAccess(subject, 'reports-view')
+      || canAccess(subject, 'audit-view')
+      || canAccess(subject, 'export-usb')
+      || canAccess(subject, 'export-approve');
   }
   return canAccess(userObj || role, featureKey);
 }

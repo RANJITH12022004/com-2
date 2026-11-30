@@ -38,12 +38,17 @@ def generate_report(
             "name": recipe.get("name") or recipe.get("productName"),
             "productName": recipe.get("productName"),
             "batchNumber": recipe.get("batchNumber"),
+            "arNumber": recipe.get("arNumber"),
             "unit": recipe.get("unit"),
             "speed": recipe.get("speed"),
             "usp": recipe.get("usp"),
             "uspMode": recipe.get("uspMode"),
+            "customCompletionMode": recipe.get("customCompletionMode"),
+            "tabletCount": recipe.get("tabletCount"),
+            "timeSeconds": recipe.get("timeSeconds"),
             "drumCount": recipe.get("drumCount"),
             "quickTest": recipe.get("quickTest"),
+            "friabilityTolerance": recipe.get("friabilityTolerance"),
         }
     if not factory_settings:
         factory_settings = data_service.get_factory_settings()
@@ -233,15 +238,39 @@ def _test_type_label(recipe: Dict[str, Any], td: Dict[str, Any]) -> str:
     return usp
 
 
-def _test_method_label(recipe: Dict[str, Any], td: Dict[str, Any], test_type: str) -> str:
-    recipe = recipe or {}
-    td = td or {}
-    cyl = recipe.get("cylinder") if isinstance(recipe.get("cylinder"), dict) else {}
-    cyl_ml = cyl.get("volume") or cyl.get("volumeMl") or td.get("sampleVolumeMl")
-    parts = [test_type] if test_type and test_type != "--" else []
-    if cyl_ml not in (None, "", "--"):
-        parts.append(f"{cyl_ml} ml cylinder")
-    return ", ".join(parts) if parts else "--"
+def _test_method_label(
+    recipe: Optional[Dict[str, Any]] = None,
+    td: Optional[Dict[str, Any]] = None,
+    test_type: Any = None,
+) -> str:
+    """Printed Test Method: USP | Timer | Count (never raw COUNT/TIME alone)."""
+    recipe = recipe if isinstance(recipe, dict) else {}
+    td = td if isinstance(td, dict) else {}
+    usp_mode = str(
+        recipe.get("uspMode") or td.get("uspMode") or recipe.get("usp") or td.get("usp") or ""
+    ).strip().upper()
+    if usp_mode in ("USP", "USP1", "USP2", "USP 1", "USP 2") or usp_mode.startswith("USP"):
+        # Friability UI is a single USP procedure (not USP1/USP2 cards).
+        if "CUSTOM" not in usp_mode:
+            return "USP"
+    mode = str(
+        td.get("mode")
+        or td.get("customCompletionMode")
+        or recipe.get("customCompletionMode")
+        or ""
+    ).strip().upper()
+    if mode in ("TIME", "TIMER"):
+        return "Timer"
+    if mode in ("COUNT", "ROTATION", "ROTATIONS"):
+        return "Count"
+    if "CUSTOM" in usp_mode:
+        return "Count"
+    if test_type not in (None, "", "--"):
+        # Legacy callers may pass a precomputed label; ignore tap-density leftovers.
+        label = str(test_type).strip()
+        if label.upper() in ("USP", "TIMER", "COUNT"):
+            return label[:1].upper() + label[1:].lower() if label.upper() != "USP" else "USP"
+    return "USP"
 
 
 def completed_step_count(td: Dict[str, Any]) -> int:
@@ -403,7 +432,7 @@ def build_test_report_derived(
         **ts,
         "testNumber": test_no,
         "testType": recipe.get("usp") or td.get("usp") or "Friability",
-        "testMethod": td.get("mode") or recipe.get("customCompletionMode") or "COUNT",
+        "testMethod": _test_method_label(recipe, td),
         "rpm": speed if speed not in (None, "") else "--",
         "dropsPerMin": speed if speed not in (None, "") else "--",
         "drumCount": drum_count,
@@ -423,6 +452,7 @@ def build_test_report_derived(
         "batchNumber1": td.get("batchNumber1"),
         "batchNumber2": td.get("batchNumber2"),
         "productName": recipe.get("productName") or td.get("productName"),
+        "friabilityTolerance": td.get("friabilityTolerance") or recipe.get("friabilityTolerance"),
     }
 
 
@@ -682,6 +712,9 @@ def get_report_preview_data(report: Dict[str, Any]) -> Dict[str, Any]:
         "reportApprovalStatus": report.get("reportApprovalStatus"),
         "approvalPassFail": report.get("approvalPassFail"),
         "approvalRemarks": report.get("approvalRemarks"),
+        "approvalDeferred": report.get("approvalDeferred"),
+        "approvalDeferredAt": report.get("approvalDeferredAt"),
+        "approvalDeferredBy": report.get("approvalDeferredBy"),
         "abortCause": report.get("abortCause")
         or (td.get("abortCause") if isinstance(td, dict) else None),
         "operatedByUsername": report.get("operatedByUsername")
@@ -911,6 +944,7 @@ def build_report_pdf_html(
     *,
     include_printed_timestamp: bool = False,
     timestamp_kind: str = "printed",
+    printed_by: Any = None,
 ) -> str:
     """
     Build PDF HTML from the A4 text formatter output (====, ----, ****).
@@ -924,22 +958,24 @@ def build_report_pdf_html(
         enriched,
         include_printed_timestamp=include_printed_timestamp,
         timestamp_kind=timestamp_kind,
+        printed_by=printed_by,
     ).rstrip()
-    escaped = html_module.escape(a4_text)
+    body_html = print_service.a4_text_to_html_with_bold_headings(a4_text)
 
     css = (
         "@page{size:A4 portrait;margin:10mm;}"
         "body{margin:0;padding:3mm 0;color:#000;background:#fff;"
-        "font-family:'Courier New',Courier,monospace;font-size:11pt;line-height:1.25;"
+        "font-family:'Courier New',Courier,monospace;font-size:11pt;line-height:1.35;"
         "text-align:center;box-sizing:border-box;"
         "-webkit-print-color-adjust:exact;print-color-adjust:exact;}"
         ".a4-sheet{display:inline-block;width:190mm;max-width:190mm;text-align:left;vertical-align:top;}"
         "pre{margin:0;white-space:pre-wrap;tab-size:4;letter-spacing:0;font-size:inherit;line-height:inherit;}"
+        "strong{font-weight:700;}"
     )
     return (
         '<!doctype html><html><head><meta charset="utf-8"><title>Report</title>'
         '<style>{}</style></head><body><div class="a4-sheet"><pre>{}</pre></div></body></html>'
-    ).format(css, escaped)
+    ).format(css, body_html)
 
 
 def create_pdf_report(report_data: Dict[str, Any], template_type: str = "standard") -> Optional[pathlib.Path]:

@@ -1585,24 +1585,24 @@ function enrollMemberBiometric() {
     ensureMember.then(function () {
         return _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll });
     }).then(function (data) {
-        if (_biometricEnrollCancelled) return;
+        if (_biometricEnrollCancelled) return null;
         if (!data || !data.ok) {
             hideBiometricProgressOverlay();
             showAppModal((data && data.error) || 'First scan failed.', 'Register Fingerprint');
-            return;
+            return null;
         }
         showBiometricEnrollUi({
             enrollMode: true,
             title: 'Remove your finger',
             message: 'Lift your finger off the scanner.',
-            hint: 'Wait a moment, then you will scan the same finger again.',
+            hint: 'Lift completely until the scanner LED stops reacting, then place the same finger again.',
             step: 1,
             fingerState: 'remove',
             scanning: false
         });
-        return _delayMs(1800);
-    }).then(function () {
-        if (_biometricEnrollCancelled) return;
+        return _delayMs(2500).then(function () { return data; });
+    }).then(function (data) {
+        if (_biometricEnrollCancelled || !data || !data.ok) return null;
         showBiometricEnrollUi({
             enrollMode: true,
             title: 'Register Fingerprint — Scan 2 of 2',
@@ -1614,12 +1614,12 @@ function enrollMemberBiometric() {
         });
         return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
     }).then(function (data) {
-        if (_biometricEnrollCancelled) return;
-        if (!data) return;
+        if (_biometricEnrollCancelled) return null;
+        if (!data) return null;
         if (!data.ok) {
             hideBiometricProgressOverlay();
             showAppModal((data && data.error) || 'Second scan failed.', 'Register Fingerprint');
-            return;
+            return null;
         }
         showBiometricEnrollUi({
             enrollMode: true,

@@ -796,8 +796,10 @@ body {
 }
 
 .test-options {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: stretch;
     gap: var(--spacing-xl);
     max-width: 920px;
     width: 100%;
@@ -3100,7 +3102,7 @@ body {
     padding: 0;
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     white-space: pre;
     tab-size: 4;
     letter-spacing: 0;
@@ -3111,10 +3113,14 @@ body {
     user-select: none;
 }
 
+.report-a4-text-preview strong {
+    font-weight: 700;
+}
+
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     width: fit-content;
     max-width: min(100%, 220mm);
     margin: 24px auto;
@@ -5509,7 +5515,8 @@ input[type="number"] {
 
 @media (max-width: 768px) {
     .test-options {
-        grid-template-columns: 1fr;
+        flex-direction: column;
+        align-items: center;
     }
 
     .settings-grid-container {
@@ -5689,9 +5696,58 @@ input[type="number"] {
 .app-container.report-approval-locked .test-card,
 .app-container.report-approval-locked #report-preview-actions .btn-close,
 .app-container.report-approval-locked #page-report-preview .btn-close,
-.app-container.report-approval-locked #page-report-preview .btn-secondary {
+.app-container.report-approval-locked #page-report-preview .btn-secondary:not(#btn-report-approve-later) {
     pointer-events: none;
     cursor: not-allowed;
+}
+
+.app-container.report-approval-locked #btn-report-approve-later.report-approve-later-btn {
+    pointer-events: auto !important;
+    cursor: pointer !important;
+    opacity: 1 !important;
+}
+
+.report-approve-later-btn {
+    background: #d97706;
+    border: 1px solid #b45309;
+    color: #fff;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 8px;
+}
+
+.report-approve-later-btn:hover {
+    background: #b45309;
+}
+
+.reports-filter-unapproved {
+    background: #d97706;
+    border-color: #b45309;
+    color: #fff;
+}
+
+.reports-filter-unapproved:hover {
+    background: #b45309;
+    border-color: #92400e;
+}
+
+.reports-filter-unapproved svg {
+    stroke: #fff;
+}
+
+.report-status-pending {
+    color: #b45309;
+    font-weight: 600;
+}
+
+.report-status-approved {
+    color: #047857;
+    font-weight: 600;
+}
+
+.report-status-aborted {
+    color: #b91c1c;
+    font-weight: 600;
 }
 
 .app-container.report-approval-locked .nav-item[data-page],
@@ -7073,6 +7129,23 @@ input[type="number"] {
     background: #047857;
 }
 
+/* After later .reports-filter-btn { border: 3px solid } reset — without this,
+   Unapproved Reports keeps a white border from color: white. */
+.reports-filter-unapproved {
+    background: #d97706;
+    border-color: #b45309;
+    color: #fff;
+}
+
+.reports-filter-unapproved:hover {
+    background: #b45309;
+    border-color: #92400e;
+}
+
+.reports-filter-unapproved svg {
+    stroke: #fff;
+}
+
 
 #audit-filters-bar.audit-filters-bar {
     display: flex;
@@ -7288,7 +7361,7 @@ input[type="number"] {
     padding: 0;
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     white-space: pre;
     tab-size: 4;
     letter-spacing: 0;
@@ -7299,10 +7372,14 @@ input[type="number"] {
     user-select: none;
 }
 
+.report-a4-text-preview strong {
+    font-weight: 700;
+}
+
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     width: fit-content;
     max-width: min(100%, 220mm);
     margin: 24px auto;
@@ -8906,7 +8983,8 @@ body.keyboard-open {
 
 @media (max-width: 768px) {
     .test-options {
-        grid-template-columns: 1fr;
+        flex-direction: column;
+        align-items: center;
     }
 
     .settings-grid-container {
@@ -9835,19 +9913,182 @@ body.keyboard-open {
     color: #ffffff;
 }
 
+/* Friability Tolerance (Create Recipe / Quick Test) */
+.friability-tolerance-control {
+    margin-top: 8px;
+}
 
-.report-approve-later-btn {
-    background: #d97706;
-    border: 1px solid #b45309;
+.friability-tolerance-set-btn {
+    width: 100%;
+    margin-top: 6px;
+}
+
+.friability-tolerance-status {
+    margin: 8px 0 0;
+    color: #94a3b8;
+    font-size: 0.9rem;
+}
+
+.friability-tolerance-page {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 12px 18px 28px;
+}
+
+.param-tolerance-title {
     color: #fff;
+    text-align: center;
+    font-size: 1.5rem;
     font-weight: 600;
+    margin: 0 0 1.5rem;
+}
+
+.friability-tolerance-layout {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.tolerance-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+.tolerance-button {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+.tolerance-minus-btn {
+    background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+}
+
+.tolerance-plus-btn {
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+}
+
+.tolerance-fields-group,
+.tolerance-field-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+}
+
+.tolerance-field-label {
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.tolerance-input-field {
+    width: 100%;
+    max-width: 180px;
+    padding: 10px 16px;
+    background: #e5e7eb;
+    border: none;
+    border-radius: 20px;
+    color: #1f2937;
+    font-size: 14px;
+    text-align: center;
+    outline: none;
+}
+
+.tolerance-input-field:focus {
+    background: #f3f4f6;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.plausibility-section {
+    margin-top: 0.5rem;
+    text-align: center;
+}
+
+.plausibility-label {
+    display: block;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 500;
+    margin-bottom: 0.75rem;
+}
+
+.plausibility-buttons {
+    display: flex;
+    gap: 0.75rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.plausibility-btn {
+    min-width: 120px;
     padding: 10px 18px;
-    border-radius: 8px;
+    border-radius: 999px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: #0f172a;
+    font-weight: 600;
+    cursor: pointer;
 }
-.report-approve-later-btn:hover {
-    background: #b45309;
+
+.plausibility-btn.active {
+    background: #2563eb;
+    border-color: #1d4ed8;
+    color: #fff;
 }
-.app-container.report-approval-locked #btn-report-approve-later.report-approve-later-btn {
-    pointer-events: auto !important;
-    cursor: pointer !important;
+
+.friability-tolerance-verify-hint {
+    text-align: center;
+    color: #94a3b8;
+    font-size: 0.9rem;
+    margin: 1.25rem 0 0.75rem;
+}
+
+.tolerance-error-msg {
+    color: #e53e3e;
+    font-size: 14px;
+    text-align: center;
+    margin: 0 0 12px;
+}
+
+.param-tolerance-actions {
+    display: flex;
+    gap: 1rem;
+    justify-content: center;
+    margin-top: 1rem;
+}
+
+.tolerance-btn-cancel,
+.tolerance-btn-next {
+    min-width: 160px;
+    border-radius: 999px;
+    padding: 12px 22px;
+    font-weight: 600;
+}
+
+.tolerance-btn-cancel {
+    background: #fff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+}
+
+.tolerance-btn-next {
+    background: #2563eb;
+    color: #fff;
+    border: 1px solid #1d4ed8;
+}
+
+@media (max-width: 800px) {
+    .friability-tolerance-layout {
+        grid-template-columns: 1fr;
+    }
 }

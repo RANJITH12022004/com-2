@@ -1,15 +1,3 @@
-
-def _report_is_approval_deferred(report: dict) -> bool:
-    """True when operator chose Approve later — leave pending in Unapproved Reports."""
-    if not isinstance(report, dict):
-        return False
-    val = report.get("approvalDeferred")
-    if val is True or val == 1:
-        return True
-    if isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on"):
-        return True
-    return False
-
  #!/usr/bin/env python3
 """
 app.py - Flask application for Friability Tester
@@ -259,12 +247,18 @@ def _audit_event(
     extra=None,
     actor_override=None,
 ):
-    actor = dict(actor_override or _audit_actor())
+    # Logged-in session always stays in sessionUser/sessionRole, even when the
+    # primary actor column is overridden (e.g. verifier who signed while another
+    # user holds the kiosk session).
+    session = _audit_actor()
+    actor = dict(actor_override) if actor_override else dict(session)
     actor_user = str(actor.get("user") or actor.get("username") or actor.get("name") or "--").strip() or "--"
     actor_role = str(actor.get("role") or "--").strip() or "--"
     actor["user"] = actor_user
     actor["role"] = actor_role
     actor["name"] = str(actor.get("name") or actor_user).strip() or actor_user
+    session_user = str(session.get("user") or session.get("username") or session.get("name") or "--").strip() or "--"
+    session_role = str(session.get("role") or "--").strip() or "--"
     audit_time = _audit_time_fields()
     signature = signature or {}
     before_clean = _sanitize_audit_payload(before)
@@ -280,8 +274,8 @@ def _audit_event(
         entity_name=entity_name,
         outcome=outcome,
         reason=reason,
-        session_user=actor.get("user"),
-        session_role=actor.get("role"),
+        session_user=session_user,
+        session_role=session_role,
         target_user=target_user,
         signature_mode=signature.get("mode") or "",
         signature_user=signature.get("username") or "",
@@ -299,7 +293,7 @@ def _audit_event(
 
 
 POWER_INTERRUPTION_REMARKS = "power interruption"
-OPERATOR_ABORT_REMARKS = "Aborted"
+OPERATOR_ABORT_REMARKS = "Not Completed"
 ABORT_CAUSE_OPERATOR = "operator"
 ABORT_CAUSE_POWER = "power_interruption"
 _RECOVERABLE_CHECKPOINT_PHASES = frozenset({
@@ -627,7 +621,7 @@ def _apply_unclean_shutdown_abort_fields(
             if not isinstance(row, dict):
                 continue
             row = dict(row)
-            row["resultText"] = "Aborted"
+            row["resultText"] = "Not Completed"
             row.pop("approvalPassFail", None)
             if not row.get("drumLabel"):
                 row["drumLabel"] = "Drum {}".format(idx + 1)
@@ -776,10 +770,23 @@ def _audit_power_loss_aborted_report(report: dict) -> None:
     _audit_unclean_shutdown_aborted_report(report)
 
 
+def _report_is_approval_deferred(report: dict) -> bool:
+    """True when operator chose Approve later — leave pending in Unapproved Reports."""
+    if not isinstance(report, dict):
+        return False
+    val = report.get("approvalDeferred")
+    if val is True or val == 1:
+        return True
+    if isinstance(val, str) and val.strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    return False
+
+
 def _abort_pending_reports_after_power_loss(session_username=None):
     """Finalize pending test/validation reports after unclean shutdown.
 
     - Operator already aborted → keep Aborted (not power interruption).
+    - Approve-later (approvalDeferred) reports stay pending in Unapproved Reports.
     - Completed test/validation awaiting approval → power interruption.
     """
     aborted = 0
@@ -788,6 +795,8 @@ def _abort_pending_reports_after_power_loss(session_username=None):
         if rtype not in ("test", "validation"):
             continue
         if (report.get("reportApprovalStatus") or "").strip().lower() != "pending":
+            continue
+        if _report_is_approval_deferred(report):
             continue
         report = _persist_unclean_shutdown_aborted_report(report)
         _audit_unclean_shutdown_aborted_report(report)
@@ -1138,6 +1147,17 @@ def _norm_username(val):
     return str(val or "").strip().lower()
 
 
+def _session_printed_by():
+    """Current session user for Printed By name + User ID on print/export/PDF."""
+    cur = data_service.get_current_user() or {}
+    name = (cur.get("name") or cur.get("username") or "").strip()
+    username = (cur.get("username") or cur.get("name") or "").strip()
+    return {
+        "name": name or "--",
+        "username": username or "--",
+    }
+
+
 def _report_operated_by_username(report):
     td = report.get("testData") or {}
     if isinstance(td, dict):
@@ -1249,6 +1269,7 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
         or "--"
     )
     role = verified.get("role") or cur.get("role") or "--"
+    uname_disp = str(verified.get("name") or uname or "--").strip() or "--"
     detail = "Approval rejected: self-approval not permitted ({})".format(purpose)
     if entity_name:
         detail = "{} | {}".format(detail, entity_name)
@@ -1267,13 +1288,16 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
             details=detail,
             target_user=uname,
             reason="Self-approval not permitted",
+            actor_override={
+                "user": str(uname or "--").strip() or "--",
+                "role": str(role or "--").strip() or "--",
+                "name": uname_disp,
+            },
             signature={
                 "mode": "verifier",
                 "username": str(uname or "--"),
                 "role": _display_role_label(role),
             },
-            actor_user=uname,
-            actor_role=role,
             extra=payload_extra,
         )
     except Exception:
@@ -1281,64 +1305,6 @@ def _audit_self_approval_rejected(purpose, verified=None, entity_type="", entity
             app.logger.exception("Failed to write self-approval rejection audit")
         except Exception:
             pass
-
-
-def _approval_verify_actor_fields(username, role=None, method="credentials"):
-    """Attribute approval-verify audits to the person who attempted verification."""
-    uname = str(username or "").strip() or "--"
-    role_s = str(role or "").strip() or "--"
-    return {
-        "target_user": uname,
-        "actor_user": uname,
-        "actor_role": role_s,
-        "signature": {
-            "mode": str(method or "credentials").strip() or "credentials",
-            "username": uname,
-            "role": role_s,
-        },
-    }
-
-
-def _report_id_from_approval_payload(payload):
-    payload = payload or {}
-    for key in ("reportId", "report_id", "id"):
-        raw = payload.get(key)
-        if raw is None or raw == "":
-            continue
-        try:
-            rid = int(raw)
-            if rid > 0:
-                return rid
-        except (TypeError, ValueError):
-            continue
-    return None
-
-
-def _approval_verify_self_approval_blocked(purpose, verifier, payload):
-    """If verifying report approval for the report operator, block before issuing a token."""
-    if str(purpose or "").strip().lower() != "report":
-        return None
-    rid = _report_id_from_approval_payload(payload)
-    if rid is None:
-        return None
-    report = data_service.get_report(rid)
-    if not report:
-        return None
-    verified_username = _norm_username((verifier or {}).get("username") or (verifier or {}).get("name"))
-    if not verified_username:
-        return None
-    op_keys = _report_operator_identity_keys(report)
-    if verified_username not in op_keys:
-        return None
-    _audit_self_approval_rejected(
-        "report",
-        verifier,
-        entity_type="report",
-        entity_id=rid,
-        entity_name="report id {}".format(rid),
-        extra={"stage": "approval-verify", "method": str((payload or {}).get("method") or "").strip().lower() or "credentials"},
-    )
-    return "Operator cannot approve their own report."
 
 
 def _format_user_group_powers_for_audit(group):
@@ -1369,10 +1335,11 @@ def _member_permission_card_set(member: dict) -> set:
 
 
 def _permission_card_labels(keys) -> list:
+    labels = getattr(rbac_service, "PERMISSION_CARD_LABELS", None) or {}
     ordered = []
     for key in rbac_service.PERMISSION_CARD_KEYS:
         if key in keys:
-            ordered.append(PERMISSION_CARD_LABELS.get(key, key))
+            ordered.append(labels.get(key, key))
     return ordered
 
 
@@ -2304,7 +2271,7 @@ def _audit_report_created(report_id, enriched):
     details = _format_report_audit_details(report_id, enriched)
     approval_st = str(enriched.get("reportApprovalStatus") or "").strip().lower()
     if approval_st == "pending":
-        details = "{} | awaiting approval (not listed until approved)".format(details)
+        details = "{} | awaiting approval (PDF after approval; Approve later → Unapproved Reports)".format(details)
     elif approval_st == "aborted":
         details = "{} | aborted".format(details)
     rtype = (enriched.get("type") or "").strip().lower()
@@ -2351,11 +2318,16 @@ def create_report():
             abort_cause = _report_abort_cause(report_data) or _report_abort_cause(enriched)
             status_now = str(enriched.get("status") or report_data.get("status") or "").strip().lower()
             if abort_cause == ABORT_CAUSE_OPERATOR or status_now == "aborted":
-                # Keep run marked aborted, but still require Pass/Fail approval.
                 enriched = _apply_operator_abort_finalize_to_report(enriched)
-            enriched["reportApprovalStatus"] = "pending"
-            for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
-                enriched.pop(k, None)
+                enriched["reportApprovalStatus"] = "approved"
+                enriched["approvedBy"] = "System"
+                enriched["approvedByUsername"] = "system"
+                if not enriched.get("approvedAt"):
+                    enriched["approvedAt"] = _utc_now_iso()
+            else:
+                enriched["reportApprovalStatus"] = "pending"
+                for k in ("approvalPassFail", "approvalRemarks", "approvedBy", "approvedAt", "approvedByUsername"):
+                    enriched.pop(k, None)
         report_id = data_service.save_report(enriched)
         enriched = report_service.enrich_report_context({**enriched, "id": report_id})
         data_service.save_report(enriched)
@@ -2460,6 +2432,9 @@ def approve_report(report_id):
         # Preserve original username casing for display; comparisons use verified_username (lower).
         report["approvedByUsername"] = verified_username_raw or verified_username
         report["approvedAt"] = _utc_now_iso()
+        report.pop("approvalDeferred", None)
+        report.pop("approvalDeferredAt", None)
+        report.pop("approvalDeferredBy", None)
         td = report.get("testData")
         if isinstance(td, dict):
             results = td.get("stepResults")
@@ -2508,43 +2483,32 @@ def approve_report(report_id):
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-
-
 @app.route("/api/data/reports/<int:report_id>/defer-approval", methods=["POST"])
 def defer_report_approval(report_id):
     """Mark a pending report as Approve later — stay in Unapproved until opened and approved."""
     try:
-        gate = _require_auth() if "_require_auth" in globals() else None
+        gate = _require_auth()
         if gate:
             return gate
         report = data_service.get_report(report_id)
         if not report:
             return jsonify({"ok": False, "error": "Report not found"}), 404
         rtype = (report.get("type") or "").strip().lower()
-        if rtype not in ("test", "validation", "calibration"):
-            return jsonify({"ok": False, "error": "Only test/validation/calibration reports can defer approval"}), 400
+        if rtype not in ("test", "validation"):
+            return jsonify({"ok": False, "error": "Only test/validation reports can defer approval"}), 400
         st = (report.get("reportApprovalStatus") or "").strip().lower()
         if st != "pending":
             return jsonify({"ok": False, "error": "Only pending reports can defer approval"}), 400
         cur = data_service.get_current_user() or {}
         report["approvalDeferred"] = True
-        try:
-            report["approvalDeferredAt"] = _utc_now_iso()
-        except Exception:
-            from datetime import datetime, timezone
-            report["approvalDeferredAt"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        report["approvalDeferredAt"] = _utc_now_iso()
         report["approvalDeferredBy"] = str(cur.get("username") or cur.get("name") or "").strip() or "--"
         data_service.save_report(report)
         try:
             data_service.clear_test_run_data()
         except Exception:
             app.logger.exception("Failed to clear checkpoint after deferring report %s", report_id)
-        preview = report
-        try:
-            preview = report_service.get_report_preview_data(report)
-        except Exception:
-            pass
-        return jsonify({"ok": True, "report": report, "preview": preview}), 200
+        return jsonify({"ok": True, "report": report, "preview": report_service.get_report_preview_data(report)}), 200
     except Exception as e:
         app.logger.exception("Error deferring report approval")
         return jsonify({"ok": False, "error": str(e)}), 500
@@ -2797,7 +2761,8 @@ def update_member(member_id):
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=uname,
-                details="{} disabled {}".format(actor_name, uname or "--"),
+                # User/Role columns already hold the actor; Details = action only.
+                details="Account disabled",
                 target_user=uname,
                 before=data_service.sanitize_member_for_client(before_member) if before_member else None,
                 after=data_service.sanitize_member_for_client(updated) or updated,
@@ -2817,12 +2782,12 @@ def update_member(member_id):
                     signature=sig,
                 )
             _audit_event(
-                action="User enable",
+                action="User enabled",
                 outcome="success",
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=uname,
-                details="{} enabled {}".format(actor_name, uname or "--"),
+                details="Account enabled",
                 target_user=uname,
                 before=data_service.sanitize_member_for_client(before_member) if before_member else None,
                 after=data_service.sanitize_member_for_client(updated) or updated,
@@ -2900,27 +2865,8 @@ def delete_member(member_id):
         cur = data_service.get_current_user() or {}
         disabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
         disabled_user = str(member.get("username") or member.get("name") or "--").strip() or "--"
-        template_id = member.get("fingerprintTemplateId")
-        if template_id is not None:
-            deleted = biometric_service.delete_template(template_id)
-            if not deleted.get("ok"):
-                _audit_event(
-                    action="User disable",
-                    outcome="failed",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=member.get("username") or member.get("name") or "",
-                    details=deleted.get("error") or "Failed to delete fingerprint template from sensor",
-                    target_user=member.get("username") or "",
-                    before=before_member,
-                    signature={"mode": "password_reconfirm", "username": verified.get("username"), "role": verified.get("role")},
-                    extra={"templateId": template_id},
-                )
-                return jsonify({
-                    "error": deleted.get("error") or "Failed to delete fingerprint template from sensor",
-                    "templateId": int(template_id)
-                }), 400
-            data_service.clear_member_biometric(member_id)
+        # Keep biometric template linked so disabled login can report Account disabled
+        # (explicit unenroll / factory wipe remain destructive elsewhere).
         member = data_service.disable_member(member_id)
         _audit_event(
             action="User disable",
@@ -2928,13 +2874,12 @@ def delete_member(member_id):
             entity_type="member",
             entity_id=member_id,
             entity_name=member.get("username") or member.get("name") or "",
-            details="{} disabled {}".format(disabled_by, disabled_user),
+            details="Account disabled",
             target_user=member.get("username") or "",
             before=before_member,
             after=member,
             signature={"mode": "password_reconfirm", "username": verified.get("username"), "role": verified.get("role")},
             extra={
-                "templateIdFreed": template_id,
                 "disabledBy": disabled_by,
                 "disabledUser": disabled_user,
             },
@@ -2954,28 +2899,23 @@ def unlock_member_route(member_id):
     try:
         before_member = data_service.get_member(member_id)
         cur = data_service.get_current_user() or {}
-        unlocked_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
-        unlocked_user = str(
-            (before_member or {}).get("username") or (before_member or {}).get("name") or "--"
-        ).strip() or "--"
         sig = {
             "mode": "session",
-            "username": unlocked_by,
+            "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
             "role": (cur.get("role") or "").strip() or "--",
         }
         member = data_service.unlock_member(member_id)
         _audit_event(
-            action="User unlock",
+            action="User unlocked",
             outcome="success",
             entity_type="member",
             entity_id=member_id,
             entity_name=member.get("username") or member.get("name") or "",
-            details="{} unlocked {}".format(unlocked_by, unlocked_user),
+            details="Account unlocked",
             target_user=member.get("username") or "",
             before=data_service.sanitize_member_for_client(before_member) if before_member else None,
             after=data_service.sanitize_member_for_client(member) or member,
             signature=sig,
-            extra={"unlockedBy": unlocked_by, "unlockedUser": unlocked_user},
         )
         safe = data_service.sanitize_member_for_client(member) or dict(member)
         return jsonify({"success": True, "member": safe}), 200
@@ -2988,17 +2928,10 @@ def unlock_member_route(member_id):
 
 @app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
 def reset_member_password_route(member_id):
-    """Admin unlock/enable follow-up: set a temporary password; user must change it on next login."""
+    """Admin unlock follow-up: set a new password without requiring the old one."""
+    if not (_session_has_internal("user-unlock") or _session_has_internal("user-manage")):
+        return jsonify({"error": "Forbidden. Password reset requires unlock or profile management permission."}), 403
     try:
-        if "_require_any_session_internal" in globals():
-            gate = _require_any_session_internal(
-                ["user-unlock", "user-manage", "user-enable"],
-                "Forbidden. Password reset requires unlock, enable, or profile management permission.",
-            )
-            if gate:
-                return gate
-        elif not (_session_has_internal("user-unlock") or _session_has_internal("user-manage") or _session_has_internal("user-enable")):
-            return jsonify({"error": "Forbidden. Password reset requires unlock, enable, or profile management permission."}), 403
         before_member = data_service.get_member(member_id)
         if not before_member:
             return jsonify({"error": "Member not found"}), 404
@@ -3012,54 +2945,38 @@ def reset_member_password_route(member_id):
         pwd_err = _password_strength_error(new_pwd)
         if pwd_err:
             return jsonify({"error": pwd_err}), 400
-        if hasattr(data_service, "apply_admin_temporary_password"):
-            updated = data_service.apply_admin_temporary_password(member_id, new_pwd)
-        else:
-            update = dict(before_member)
-            update["id"] = member_id
-            update["password"] = new_pwd
-            update["mustChangePassword"] = True
-            update["failedAttempts"] = 0
-            update["status"] = "active"
-            cur = data_service.get_current_user() or {}
-            data_service.save_member(update, acting_user_id=cur.get("id"))
-            updated = data_service.get_member(member_id) or update
-            if hasattr(data_service, "_set_creation_password_commitment"):
-                m2 = data_service.get_member(member_id)
-                if m2:
-                    m2["mustChangePassword"] = True
-                    data_service._set_creation_password_commitment(m2, new_pwd)
-                    data_service._save_member_record(m2)
-                    updated = m2
-        uname = updated.get("username") or updated.get("name") or ""
+        update = dict(before_member)
+        update["id"] = member_id
+        update["password"] = new_pwd
+        update["mustChangePassword"] = False
+        update["failedAttempts"] = 0
+        update["status"] = "active"
         cur = data_service.get_current_user() or {}
-        actor_name = (cur.get("username") or cur.get("name") or "").strip() or "--"
-        detail = "Temporary password set for {} by {} (user must change on next login)".format(uname, actor_name)
-        try:
-            if "_audit_event" in globals():
-                _audit_event(
-                    action="Password reset",
-                    outcome="success",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=uname,
-                    details=detail,
-                    target_user=uname,
-                )
-            elif "_audit" in globals():
-                _audit(actor_name, cur.get("role"), "Password reset", detail)
-        except Exception:
-            app.logger.exception("audit temp password reset failed")
-        safe = data_service.sanitize_member_for_client(updated) if hasattr(data_service, "sanitize_member_for_client") else dict(updated)
-        if isinstance(safe, dict):
-            safe.pop("password", None)
-        return jsonify({"success": True, "member": safe, "mustChangePassword": True}), 200
+        data_service.save_member(update, acting_user_id=cur.get("id"))
+        updated = data_service.get_member(member_id) or update
+        uname = updated.get("username") or updated.get("name") or ""
+        sig = {
+            "mode": "session",
+            "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
+            "role": (cur.get("role") or "").strip() or "--",
+        }
+        _audit_event(
+            action="Password reset",
+            outcome="success",
+            entity_type="member",
+            entity_id=member_id,
+            entity_name=uname,
+            details="Password reset for {} by {}".format(uname, sig.get("username") or "--"),
+            target_user=uname,
+            signature=sig,
+        )
+        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
+        return jsonify({"success": True, "member": safe}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
-
 
 
 @app.route("/api/data/members/<int:member_id>/disable", methods=["POST"])
@@ -3080,27 +2997,7 @@ def disable_member_route(member_id):
             "username": disabled_by,
             "role": (cur.get("role") or "").strip() or "--",
         }
-        template_id = member.get("fingerprintTemplateId")
-        if template_id is not None:
-            deleted = biometric_service.delete_template(template_id)
-            if not deleted.get("ok"):
-                _audit_event(
-                    action="User disable",
-                    outcome="failed",
-                    entity_type="member",
-                    entity_id=member_id,
-                    entity_name=member.get("username") or member.get("name") or "",
-                    details=deleted.get("error") or "Failed to delete fingerprint template from sensor",
-                    target_user=member.get("username") or "",
-                    before=before_member,
-                    signature=sig,
-                    extra={"templateId": template_id},
-                )
-                return jsonify({
-                    "error": deleted.get("error") or "Failed to delete fingerprint template from sensor",
-                    "templateId": int(template_id),
-                }), 400
-            data_service.clear_member_biometric(member_id)
+        # Keep biometric template linked so disabled login can report Account disabled.
         member = data_service.disable_member(member_id)
         _audit_event(
             action="User disable",
@@ -3108,13 +3005,12 @@ def disable_member_route(member_id):
             entity_type="member",
             entity_id=member_id,
             entity_name=member.get("username") or member.get("name") or "",
-            details="{} disabled {}".format(disabled_by, disabled_user),
+            details="Account disabled",
             target_user=member.get("username") or "",
             before=before_member,
             after=member,
             signature=sig,
             extra={
-                "templateIdFreed": template_id,
                 "disabledBy": disabled_by,
                 "disabledUser": disabled_user,
             },
@@ -3135,30 +3031,24 @@ def enable_member_route(member_id):
     try:
         before_member = data_service.get_member(member_id)
         cur = data_service.get_current_user() or {}
-        enabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
-        enabled_user = str(
-            (before_member or {}).get("username")
-            or (before_member or {}).get("name")
-            or "--"
-        ).strip() or "--"
         sig = {
             "mode": "session",
-            "username": enabled_by,
+            "username": (cur.get("username") or cur.get("name") or "").strip() or "--",
             "role": (cur.get("role") or "").strip() or "--",
         }
         member = data_service.enable_member(member_id)
+        target = (member.get("username") or member.get("name") or "").strip() or "--"
         _audit_event(
-            action="User enable",
+            action="User enabled",
             outcome="success",
             entity_type="member",
             entity_id=member_id,
-            entity_name=member.get("username") or member.get("name") or "",
-            details="{} enabled {}".format(enabled_by, enabled_user),
-            target_user=member.get("username") or "",
+            entity_name=target,
+            details="Account enabled",
+            target_user=target,
             before=data_service.sanitize_member_for_client(before_member) if before_member else None,
             after=data_service.sanitize_member_for_client(member) or member,
             signature=sig,
-            extra={"enabledBy": enabled_by, "enabledUser": enabled_user},
         )
         safe = data_service.sanitize_member_for_client(member) or dict(member)
         return jsonify({"success": True, "member": safe}), 200
@@ -3467,13 +3357,13 @@ def login():
                     after={"username": user.get("username"), "role": user.get("role")},
                 )
                 return jsonify({"success": True, "user": data_service.sanitize_member_for_client(user) or user}), 200
-            # Do not attribute failed factory attempts to the suppressed Factory actor.
+            # Factory is not subject to lockout; still log Invalid password style (no attempt counter).
             _audit_event(
                 action="Login",
                 outcome="denied",
                 entity_type="session",
                 entity_name="password",
-                details="{} entered wrong password".format(username),
+                details="Invalid password for {}".format(username),
                 target_user=username,
                 actor_override={"user": username, "role": "--", "name": username},
                 extra={"failedAttempt": 1, "accountType": "factory"},
@@ -3496,7 +3386,7 @@ def login():
                     outcome="denied",
                     entity_type="session",
                     entity_name="password",
-                    details="{} locked account tried to login".format(attempted_username),
+                    details="{} tried to log in. Account is locked.".format(attempted_username),
                     target_user=attempted_username,
                     actor_override=attempted_actor,
                     extra={"accountStatus": "locked"},
@@ -3508,7 +3398,7 @@ def login():
                     outcome="denied",
                     entity_type="session",
                     entity_name="password",
-                    details="{} disabled account tried to login".format(attempted_username),
+                    details="{} tried to log in. Account is disabled.".format(attempted_username),
                     target_user=attempted_username,
                     actor_override=attempted_actor,
                     extra={"accountStatus": "disabled"},
@@ -3578,26 +3468,49 @@ def login():
             except (TypeError, ValueError):
                 fa = 0
             remaining = max(0, 3 - fa)
+            attempt_n = min(max(fa, 1), 3)
             attempted_username = str(updated.get("username") or username or "--").strip() or "--"
             attempted_role = str(updated.get("role") or "--").strip() or "--"
+            attempted_actor = {
+                "user": attempted_username,
+                "role": attempted_role,
+                "name": updated.get("name") or attempted_username,
+            }
             _audit_event(
                 action="Login",
                 outcome="denied",
                 entity_type="session",
                 entity_name="password",
-                details="{} entered wrong password (attempt {}/3)".format(
-                    attempted_username, min(fa, 3)
+                details="Invalid password for {}: attempt {}/3".format(
+                    attempted_username, attempt_n
                 ),
                 target_user=attempted_username,
-                actor_override={
-                    "user": attempted_username,
-                    "role": attempted_role,
-                    "name": updated.get("name") or attempted_username,
-                },
-                extra={"failedAttempt": fa, "maximumAttempts": 3},
+                actor_override=attempted_actor,
+                extra={"failedAttempts": fa, "remainingAttempts": remaining, "attempt": attempt_n},
             )
-            # If this attempt caused the account to become locked, show lockout immediately
+            # If this attempt caused the account to become locked, emit Login + User locked rows.
             if status == "locked":
+                _audit_event(
+                    action="Login",
+                    outcome="denied",
+                    entity_type="session",
+                    entity_name="password",
+                    details="{} tried to log in. Account is locked.".format(attempted_username),
+                    target_user=attempted_username,
+                    actor_override=attempted_actor,
+                )
+                _audit_event(
+                    action="User locked",
+                    outcome="denied",
+                    entity_type="member",
+                    entity_name=attempted_username,
+                    details="Account locked for {} after failed password attempts (3/3)".format(
+                        attempted_username
+                    ),
+                    target_user=attempted_username,
+                    actor_override=attempted_actor,
+                    after={"username": attempted_username, "status": "locked", "failedAttempts": fa},
+                )
                 return jsonify({
                     "error": "Account locked. Contact admin.",
                     "remainingAttempts": 0
@@ -3612,7 +3525,7 @@ def login():
             outcome="denied",
             entity_type="session",
             entity_name="password",
-            details="{} entered wrong password (unknown user)".format(attempted),
+            details="Invalid password for {} (unknown user)".format(attempted),
             target_user=attempted,
             actor_override={"user": attempted, "role": "--", "name": attempted},
             extra={"unknownUser": True},
@@ -3696,7 +3609,7 @@ def mandatory_password_reset():
             return jsonify({"ok": False, "error": "New password must be different from your current password."}), 400
         if data_service.new_password_matches_creation_commitment(member, new_password):
             return jsonify(
-                {"ok": False, "error": "New password must be different from the temporary password set by an administrator."}
+                {"ok": False, "error": "New password must be different from the password set when your account was created."}
             ), 400
         data_service.complete_mandatory_password_reset(username, new_password)
         data_service.record_successful_login(username)
@@ -3714,7 +3627,7 @@ def mandatory_password_reset():
             entity_type="member",
             entity_id=member.get("id"),
             entity_name=member.get("username") or member.get("name") or "",
-            details="Mandatory password reset completed",
+            details="Mandatory first password change completed",
             target_user=member.get("username") or "",
         )
         return jsonify({"ok": True, "user": safe_user}), 200
@@ -3744,10 +3657,36 @@ def login_biometric():
         username = member.get("username") or ""
         status = str(member.get("status") or "active").strip().lower()
         if status == "locked":
-            _audit_event(action="Biometric login", outcome="denied", entity_type="session", entity_name="biometric", details="Account locked", target_user=username, extra={"templateId": template_id})
+            _audit_event(
+                action="Biometric login",
+                outcome="denied",
+                entity_type="session",
+                entity_name="biometric",
+                details="{} tried to log in. Account is locked.".format(username),
+                target_user=username,
+                actor_override={
+                    "user": username or "--",
+                    "role": str(member.get("role") or "--").strip() or "--",
+                    "name": member.get("name") or username or "--",
+                },
+                extra={"templateId": template_id, "accountStatus": "locked"},
+            )
             return jsonify({"error": "Account locked. Contact admin."}), 403
         if status == "disabled":
-            _audit_event(action="Biometric login", outcome="denied", entity_type="session", entity_name="biometric", details="Account disabled", target_user=username, extra={"templateId": template_id})
+            _audit_event(
+                action="Biometric login",
+                outcome="denied",
+                entity_type="session",
+                entity_name="biometric",
+                details="{} tried to log in. Account is disabled.".format(username),
+                target_user=username,
+                actor_override={
+                    "user": username or "--",
+                    "role": str(member.get("role") or "--").strip() or "--",
+                    "name": member.get("name") or username or "--",
+                },
+                extra={"templateId": template_id, "accountStatus": "disabled"},
+            )
             return jsonify({"error": "Account disabled by admin."}), 403
 
         if not bool(member.get("biometricEnabled", True)):
@@ -3771,6 +3710,25 @@ def login_biometric():
                     "username": username,
                 }
             ), 403
+
+        if str(username or "").strip().upper() != data_service.FACTORY_USERNAME.upper():
+            expiry = data_service.get_member_password_expiry_state(member)
+            if bool(expiry.get("expired")):
+                _audit_event(
+                    action="Biometric login",
+                    outcome="denied",
+                    entity_type="session",
+                    entity_name="biometric",
+                    details="Password expired - reset required",
+                    target_user=username,
+                    extra={"templateId": template_id, "passwordExpiry": expiry},
+                )
+                return jsonify({
+                    "error": "Password expired. Reset required.",
+                    "passwordExpired": True,
+                    "username": username,
+                    "expiry": expiry,
+                }), 403
 
         user = dict(member)
         user.pop("password", None)
@@ -3985,11 +3943,8 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="{} tried to approve but account is not active".format(member.get("username") or "--"),
+                    details="Verifier account not active",
                     target_user=member.get("username") or "--",
-                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
-                    actor_user=member.get("username") or "--",
-                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
@@ -3999,11 +3954,8 @@ def approval_verify():
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="{} tried to approve but biometric is disabled".format(member.get("username") or "--"),
+                    details="Verifier biometric disabled",
                     target_user=member.get("username") or "--",
-                    signature={"mode": "biometric", "username": member.get("username") or "--", "role": str(member.get("role") or "").strip() or "--"},
-                    actor_user=member.get("username") or "--",
-                    actor_role=str(member.get("role") or "").strip() or "--",
                     extra={"purpose": purpose, "method": "biometric", "templateId": template_id},
                 )
                 return jsonify({"ok": False, "error": "Biometric login is disabled for this account"}), 403
@@ -4017,6 +3969,33 @@ def approval_verify():
         if purpose == "report":
             report_type_for_verify = _resolve_report_type_for_approval_verify(payload)
             eligible = _approval_verifier_eligible_for_report(verifier, report_type_for_verify)
+            # Operator cannot approve their own report (even if another user holds the session).
+            if eligible and verifier_role != "factory":
+                report_for_self = None
+                report_id_raw = payload.get("reportId")
+                if report_id_raw is None:
+                    report_id_raw = payload.get("report_id")
+                if report_id_raw is not None:
+                    try:
+                        report_for_self = data_service.get_report(int(report_id_raw))
+                    except (TypeError, ValueError):
+                        report_for_self = None
+                if report_for_self:
+                    op_username = _report_operated_by_username(report_for_self)
+                    verifier_un = _norm_username(verifier.get("username") or username)
+                    if op_username and verifier_un and op_username == verifier_un:
+                        _audit_self_approval_rejected(
+                            "report",
+                            verifier,
+                            entity_type="report",
+                            entity_id=report_id_raw,
+                            entity_name="report id {}".format(report_id_raw),
+                            extra={"method": method},
+                        )
+                        return jsonify({
+                            "ok": False,
+                            "error": "Operator cannot approve their own report.",
+                        }), 403
         elif purpose == "recipe":
             eligible = _approval_verifier_eligible_for_recipe(verifier)
         elif purpose == "recipe_disable":
@@ -4043,18 +4022,26 @@ def approval_verify():
         else:
             eligible = _approval_verifier_eligible_for_user_admin(verifier)
         if not eligible:
-            _vname = verifier.get("username") or username or "--"
-            _af = _approval_verify_actor_fields(_vname, verifier_role, method=method)
+            _vname = str(verifier.get("username") or username or "--").strip() or "--"
+            _vrole = str(verifier_role or verifier.get("role") or "--").strip() or "--"
+            _vname_disp = str(verifier.get("name") or _vname).strip() or _vname
             _audit_event(
                 action="Approval verification",
                 outcome="denied",
                 entity_type="verification",
                 entity_name=purpose,
                 details="{} tried to approve but does not have approval permission".format(_vname),
-                target_user=_af["target_user"],
-                signature=_af["signature"],
-                actor_user=_af["actor_user"],
-                actor_role=_af["actor_role"],
+                target_user=_vname,
+                actor_override={
+                    "user": _vname,
+                    "role": _vrole,
+                    "name": _vname_disp,
+                },
+                signature={
+                    "mode": str(method or "credentials").strip() or "credentials",
+                    "username": _vname,
+                    "role": _vrole,
+                },
                 extra={"purpose": purpose, "verifierRole": verifier_role, "method": method},
             )
             return jsonify({"ok": False, "error": "Verifier does not have permission for this approval"}), 403
@@ -4069,18 +4056,11 @@ def approval_verify():
                         outcome="denied",
                         entity_type="verification",
                         entity_name=purpose,
-                        details="{} tried to approve but account is not active".format(verifier.get("username") or username or "--"),
+                        details="Verifier account not active",
                         target_user=verifier.get("username") or username,
-                        signature={"mode": method, "username": verifier.get("username") or username or "--", "role": verifier_role},
-                        actor_user=verifier.get("username") or username,
-                        actor_role=verifier_role,
                         extra={"purpose": purpose, "method": method},
                     )
                     return jsonify({"ok": False, "error": "Verifier account is not active"}), 403
-
-        self_err = _approval_verify_self_approval_blocked(purpose, verifier, payload)
-        if self_err:
-            return jsonify({"ok": False, "error": self_err}), 403
 
         token, token_payload = _issue_approval_verify_token(
             verifier, purpose, report_type=report_type_for_verify if purpose == "report" else None
@@ -4098,6 +4078,7 @@ def approval_verify():
             )
         else:
             verify_details = "Verification token issued"
+        _vname_disp = str(verifier.get("name") or vname or "--").strip() or "--"
         _audit_event(
             action="Approval verification",
             outcome="success",
@@ -4105,9 +4086,12 @@ def approval_verify():
             entity_name=purpose,
             details=verify_details,
             target_user=vname,
+            actor_override={
+                "user": str(vname or "--").strip() or "--",
+                "role": str(verifier_role or verifier.get("role") or "--").strip() or "--",
+                "name": _vname_disp,
+            },
             signature={"mode": method, "username": vname, "role": verifier_role},
-            actor_user=vname,
-            actor_role=verifier_role,
             extra={"purpose": purpose, "method": method},
         )
         return jsonify(
@@ -4355,10 +4339,12 @@ def _stage_audit_usb_export(cur, verifier, entry_ids, pdf_path=""):
 
 
 def _export_identity_label(actor) -> str:
-    """Print both the login name and the member user ID."""
+    """Print login name; include user ID only when it differs from username."""
     actor = actor or {}
     username = str(actor.get("username") or "--").strip() or "--"
     user_id = str(actor.get("employee_id") or "--").strip() or "--"
+    if user_id in ("--", "") or user_id.lower() == username.lower():
+        return username
     return "username {}, user ID {}".format(username, user_id)
 
 
@@ -4368,6 +4354,51 @@ def _export_completed_detail(exported_by, approved_by, what):
         _export_identity_label(exported_by),
         _export_identity_label(approved_by),
         what,
+    )
+
+
+def _log_export_completed_audit(cur, verifier, export_kind: str, detail: str) -> None:
+    """Leaktest-style export completion: prefix kind, attribute to session user via _audit."""
+    kind = str(export_kind or "Export").strip() or "Export"
+    body = str(detail or "").strip()
+    prefix = "{} export completed".format(kind)
+    if body.lower().startswith(prefix.lower()):
+        audit_detail = body
+    elif body:
+        audit_detail = "{} | {}".format(prefix, body)
+    else:
+        audit_detail = prefix
+    actor = cur or {}
+    if isinstance(verifier, dict) and (verifier.get("username") or verifier.get("name")):
+        # Prefer verifier attribution when e-sign was used (same as leaktest USB path intent).
+        actor = verifier
+    _audit(
+        actor.get("username") or actor.get("name"),
+        actor.get("role"),
+        "Export completed",
+        audit_detail,
+    )
+
+
+def _log_audit_export_failure(cur, verifier, reason: str, extra=None) -> None:
+    detail = str(reason or "Audit trail export failed").strip() or "Audit trail export failed"
+    actor = cur or {}
+    _audit(
+        actor.get("username") or actor.get("name"),
+        actor.get("role"),
+        "Audit trail export failed",
+        detail,
+    )
+
+
+def _log_reports_export_failure(cur, verifier, reason: str, report_ids=None, extra=None) -> None:
+    detail = str(reason or "Reports export failed").strip() or "Reports export failed"
+    actor = cur or {}
+    _audit(
+        actor.get("username") or actor.get("name"),
+        actor.get("role"),
+        "Reports export failed",
+        detail,
     )
 
 
@@ -4392,11 +4423,10 @@ def _report_export_kind_summary(report_ids) -> str:
 
 
 def _format_export_actors_detail(exported_by, approved_by):
-    ex_u = (exported_by or {}).get("username") or "--"
-    ex_e = (exported_by or {}).get("employee_id") or "--"
-    ap_u = (approved_by or {}).get("username") or "--"
-    ap_e = (approved_by or {}).get("employee_id") or "--"
-    return "exported by {} ({}) | approved by {} ({})".format(ex_u, ex_e, ap_u, ap_e)
+    return "exported by {} | approved by {}".format(
+        _export_identity_label(exported_by),
+        _export_identity_label(approved_by),
+    )
 
 
 def _maybe_purge_scheduled_report_export() -> None:
@@ -4409,13 +4439,9 @@ def _maybe_purge_scheduled_report_export() -> None:
         return
     exported = purged.get("exported_by") if isinstance(purged.get("exported_by"), dict) else {}
     approved = purged.get("approved_by") if isinstance(purged.get("approved_by"), dict) else {}
-    details = (
-        "Report cycle started | Exported by: {} ({}) | Approved by: {} ({})"
-    ).format(
-        exported.get("username") or "--",
-        exported.get("employee_id") or "--",
-        approved.get("username") or "--",
-        approved.get("employee_id") or "--",
+    details = "Report cycle started | Exported by: {} | Approved by: {}".format(
+        _export_identity_label(exported),
+        _export_identity_label(approved),
     )
     _audit(None, None, "Report cycle started", details)
 
@@ -4430,13 +4456,9 @@ def _maybe_purge_scheduled_audit_export() -> None:
         return
     exported = purged.get("exported_by") if isinstance(purged.get("exported_by"), dict) else {}
     approved = purged.get("approved_by") if isinstance(purged.get("approved_by"), dict) else {}
-    details = (
-        "Audit cycle started | Exported by: {} ({}) | Approved by: {} ({})"
-    ).format(
-        exported.get("username") or "--",
-        exported.get("employee_id") or "--",
-        approved.get("username") or "--",
-        approved.get("employee_id") or "--",
+    details = "Audit cycle started | Exported by: {} | Approved by: {}".format(
+        _export_identity_label(exported),
+        _export_identity_label(approved),
     )
     _audit(None, None, "Audit cycle started", details)
 
@@ -4465,14 +4487,14 @@ def get_audit_log():
         if not _session_has_internal("audit-view"):
             return jsonify({"error": "Forbidden. You do not have permission to view the audit log."}), 403
 
+        # Only intentional UI opens send log_view=1 (dropdown backfill / refresh omit it).
         if str(request.args.get("log_view") or "").strip() == "1":
-            viewer_name = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
-            viewer = _export_actor_snapshot(cur)
+            # Leaktest parity: action only; User/Role columns hold identity (empty details).
             _audit(
-                viewer_name,
+                cur.get("username") or cur.get("name"),
                 cur.get("role"),
-                "Audit trails viewed",
-                "{} viewed audit trails".format(_export_identity_label(viewer)),
+                "Audit log viewed",
+                "",
             )
 
         user = request.args.get("user")
@@ -5019,16 +5041,7 @@ def export_audit_trails():
         export_id, exported_by, approved_by = _stage_audit_usb_export(
             cur, verifier, entry_ids, pdf_path=str(out_path)
         )
-        actors = _format_export_actors_detail(exported_by, approved_by) if export_id else ""
-        audit_detail = "pdf {} | entries {}".format(out_path, len(entries))
-        if actors:
-            audit_detail = "{} | {}".format(audit_detail, actors)
-        _audit(
-            cur.get("username") or cur.get("name") if cur else None,
-            cur.get("role") if cur else None,
-            "Audit trail exported",
-            audit_detail,
-        )
+        # Success audit deferred until operator verifies USB copy via /api/audit/export/confirm.
         return jsonify({
             "success": True,
             "path": str(out_path),
@@ -5064,23 +5077,58 @@ def confirm_audit_export():
         export_id = (data.get("export_id") or "").strip()
         verified = bool(data.get("verified"))
         if not verified:
-            return jsonify({"success": True, "verified": False, "scheduled": False}), 200
+            rejected = None
+            if export_id:
+                try:
+                    reject_fn = getattr(audit_service, "reject_audit_export_pending", None)
+                    if callable(reject_fn):
+                        rejected = reject_fn(export_id)
+                except Exception:
+                    app.logger.exception("Failed rejecting audit export staging")
+            try:
+                _log_audit_export_failure(
+                    cur,
+                    None,
+                    "Operator reported USB export unsuccessful",
+                    extra={"export_id": export_id or "", "rejected": bool(rejected)},
+                )
+            except Exception:
+                try:
+                    _audit(
+                        cur.get("username") or cur.get("name"),
+                        cur.get("role"),
+                        "Audit trail export failed",
+                        "Operator reported USB export unsuccessful",
+                    )
+                except Exception:
+                    app.logger.exception("Failed writing audit export failure row")
+            return jsonify({"success": True, "verified": False, "scheduled": False, "retry": True}), 200
         if not export_id:
             return jsonify({"success": False, "error": "Missing export_id"}), 400
         scheduled = audit_service.confirm_audit_export_verified(export_id)
         if not scheduled:
             return jsonify({"success": False, "error": "Export session expired or invalid. Export again."}), 400
         n_entries = len(scheduled.get("entry_ids") or [])
-        _audit(
-            cur.get("username") or cur.get("name"),
-            cur.get("role"),
-            "Export completed",
-            _export_completed_detail(
-                scheduled.get("exported_by"),
-                scheduled.get("approved_by"),
-                "audit trails ({} entries)".format(n_entries),
-            ),
+        approved = scheduled.get("approved_by") if isinstance(scheduled.get("approved_by"), dict) else {}
+        verifier = None
+        if approved.get("username") or approved.get("name"):
+            verifier = {
+                "username": approved.get("username"),
+                "role": approved.get("role"),
+                "name": approved.get("name"),
+            }
+        detail = "Audit trail export successful | {} entries scheduled for removal after 24 hours".format(
+            n_entries
         )
+        try:
+            _log_export_completed_audit(cur, verifier, "Audit trail", detail)
+        except Exception:
+            _audit(
+                cur.get("username") or cur.get("name"),
+                cur.get("role"),
+                "Export completed",
+                detail,
+            )
         return jsonify({
             "success": True,
             "verified": True,
@@ -5107,22 +5155,58 @@ def confirm_report_export():
         export_id = (data.get("export_id") or "").strip()
         verified = bool(data.get("verified"))
         if not verified:
-            return jsonify({"success": True, "verified": False, "scheduled": False}), 200
+            rejected = None
+            if export_id:
+                try:
+                    reject_fn = getattr(data_service, "reject_report_export_pending", None)
+                    if callable(reject_fn):
+                        rejected = reject_fn(export_id)
+                except Exception:
+                    app.logger.exception("Failed rejecting report export staging")
+            try:
+                _log_reports_export_failure(
+                    cur,
+                    None,
+                    "Operator reported USB export unsuccessful",
+                    extra={"export_id": export_id or "", "rejected": bool(rejected)},
+                )
+            except Exception:
+                try:
+                    _audit(
+                        cur.get("username") or cur.get("name"),
+                        cur.get("role"),
+                        "Reports export failed",
+                        "Operator reported USB export unsuccessful",
+                    )
+                except Exception:
+                    app.logger.exception("Failed writing report export failure row")
+            return jsonify({"success": True, "verified": False, "scheduled": False, "retry": True}), 200
         if not export_id:
             return jsonify({"success": False, "error": "Missing export_id"}), 400
         scheduled = data_service.confirm_report_export_verified(export_id)
         if not scheduled:
             return jsonify({"success": False, "error": "Export session expired or invalid. Export again."}), 400
-        _audit(
-            cur.get("username") or cur.get("name"),
-            cur.get("role"),
-            "Export completed",
-            _export_completed_detail(
-                scheduled.get("exported_by"),
-                scheduled.get("approved_by"),
-                _report_export_kind_summary(scheduled.get("report_ids") or []),
-            ),
+        n_reports = len(scheduled.get("report_ids") or [])
+        approved = scheduled.get("approved_by") if isinstance(scheduled.get("approved_by"), dict) else {}
+        verifier = None
+        if approved.get("username") or approved.get("name"):
+            verifier = {
+                "username": approved.get("username"),
+                "role": approved.get("role"),
+                "name": approved.get("name"),
+            }
+        detail = "Report export successful | {} report(s) scheduled for removal after 24 hours".format(
+            n_reports
         )
+        try:
+            _log_export_completed_audit(cur, verifier, "Report", detail)
+        except Exception:
+            _audit(
+                cur.get("username") or cur.get("name"),
+                cur.get("role"),
+                "Export completed",
+                detail,
+            )
         return jsonify({
             "success": True,
             "verified": True,
@@ -5176,13 +5260,16 @@ def get_report_preview(report_id):
         report = data_service.get_report(report_id)
         if not report:
             return jsonify({"error": "Report not found"}), 404
-        rtype = (report.get("type") or "").strip().lower() or "report"
-        _audit(
-            None,
-            None,
-            "Report preview viewed",
-            "Report id {} | type {}".format(report_id, rtype),
-        )
+        # Background poll/refresh uses silent=1 to avoid flooding the audit trail.
+        silent = str(request.args.get("silent") or "").strip() in ("1", "true", "yes")
+        if not silent:
+            rtype = (report.get("type") or "").strip().lower() or "report"
+            _audit(
+                None,
+                None,
+                "Report preview viewed",
+                "Report id {} | type {}".format(report_id, rtype),
+            )
         preview_data = report_service.get_report_preview_data(report)
         return jsonify({"preview": preview_data}), 200
     except Exception as e:
@@ -5249,6 +5336,7 @@ def _generate_report_pdf_file(
             report,
             include_printed_timestamp=include_ts,
             timestamp_kind=(timestamp_kind or "printed"),
+            printed_by=_session_printed_by() if include_ts else None,
         )
         out_path = _report_pdf_path(report_id)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -5301,7 +5389,10 @@ def save_report_pdf(report_id):
                 "success": False,
                 "error": "PDF is available only after the report is approved or marked aborted.",
             }), 403
-        if not _generate_report_pdf_file(report_id, write_audit=True):
+        # Stamp Printed By / Printed Date-Time of the user downloading the PDF.
+        if not _generate_report_pdf_file(
+            report_id, write_audit=True, timestamp_kind="printed"
+        ):
             return jsonify({"success": False, "error": "PDF generation failed"}), 500
         out_path = _report_pdf_path(report_id)
         return jsonify({"success": True, "path": str(out_path), "size_bytes": out_path.stat().st_size}), 200
@@ -5749,7 +5840,10 @@ def print_a4():
                     print_service.save_report_text_files(report_data, int(report_id), REPORTS_DIR)
                 except Exception:
                     pass
-                result = print_service.print_a4_report(report_data)
+                pb = _session_printed_by()
+                report_data = dict(report_data)
+                report_data["printedBy"] = pb
+                result = print_service.print_a4_report(report_data, printed_by=pb)
                 if result.get("success"):
                     _audit(None, None, "Print A4", "Report id {}".format(report_id))
                 return jsonify(result), 200 if result.get("success") else 500
@@ -5765,7 +5859,10 @@ def print_a4():
             except Exception:
                 pass
         report_data = report_service.enrich_report_context(dict(report_data))
-        result = print_service.print_a4_report(report_data)
+        pb = _session_printed_by()
+        report_data = dict(report_data)
+        report_data["printedBy"] = pb
+        result = print_service.print_a4_report(report_data, printed_by=pb)
         rid = report_data.get("id")
         _audit(
             None,
@@ -5820,7 +5917,10 @@ def print_thermal():
                     print_service.save_report_text_files(report_data, int(report_id), REPORTS_DIR)
                 except Exception:
                     pass
-                result = print_service.print_thermal_report(report_data)
+                pb = _session_printed_by()
+                report_data = dict(report_data)
+                report_data["printedBy"] = pb
+                result = print_service.print_thermal_report(report_data, printed_by=pb)
                 if result.get("success"):
                     _audit(None, None, "Print thermal", "Report id {}".format(report_id))
                 return jsonify(result), 200 if result.get("success") else 500
@@ -5836,7 +5936,10 @@ def print_thermal():
             except Exception:
                 pass
         report_data = report_service.enrich_report_context(dict(report_data))
-        result = print_service.print_thermal_report(report_data)
+        pb = _session_printed_by()
+        report_data = dict(report_data)
+        report_data["printedBy"] = pb
+        result = print_service.print_thermal_report(report_data, printed_by=pb)
         rid = report_data.get("id")
         _audit(
             None,
@@ -6129,11 +6232,17 @@ def biometric_enroll():
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         before_member = dict(member)
         status = str(member.get("status") or "active").strip().lower()
-        if status != "active":
+        enable_flow = bool(payload.get("enableFlow"))
+        if status != "active" and not (enable_flow and status == "disabled"):
             _audit_event(action="Biometric enroll", outcome="denied", entity_type="member", entity_id=member.get("id"), entity_name=username, details="Member account is not active", target_user=username, before=before_member)
             return jsonify({"ok": False, "error": "Member account is not active"}), 403
         template_id_raw = payload.get("templateId")
-        if template_id_raw is None:
+        if template_id_raw is None and member.get("fingerprintTemplateId") is not None:
+            try:
+                template_id = int(member.get("fingerprintTemplateId"))
+            except (TypeError, ValueError):
+                template_id = data_service.get_next_fingerprint_template_id()
+        elif template_id_raw is None:
             template_id = data_service.get_next_fingerprint_template_id()
         else:
             template_id = int(template_id_raw)
@@ -6220,11 +6329,13 @@ def biometric_enroll_capture():
             return jsonify({"ok": False, "error": "step must be 1 or 2"}), 400
         member = data_service.get_member_by_username(username)
         draft_enroll = bool(payload.get("draftEnroll")) and not member
+        enable_flow = bool(payload.get("enableFlow"))
         if not member and not draft_enroll:
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         if member:
             status = str(member.get("status") or "active").strip().lower()
-            if status != "active":
+            # Enable UI keeps the account disabled until enroll/skip commits.
+            if status != "active" and not (enable_flow and status == "disabled"):
                 return jsonify({"ok": False, "error": "Member account is not active"}), 403
             before_member = dict(member)
         else:
@@ -6233,7 +6344,13 @@ def biometric_enroll_capture():
 
         if step == 1:
             template_id_raw = payload.get("templateId")
-            if template_id_raw is None:
+            if template_id_raw is None and member and member.get("fingerprintTemplateId") is not None:
+                # Re-enroll over the preserved template slot (disable no longer clears it).
+                try:
+                    template_id = int(member.get("fingerprintTemplateId"))
+                except (TypeError, ValueError):
+                    template_id = data_service.get_next_fingerprint_template_id()
+            elif template_id_raw is None:
                 template_id = data_service.get_next_fingerprint_template_id()
             else:
                 template_id = int(template_id_raw)
@@ -6435,6 +6552,14 @@ def _set_datetime_common():
             dt_obj = dt_obj.replace(tzinfo=None)
     except Exception:
         return jsonify({"ok": False, "error": "invalid datetime"}), 400
+    # Capture epoch before the jump so pending USB-export purge timers keep their
+    # remaining retention instead of firing "Report/Audit cycle started" early.
+    try:
+        prev_epoch_ms = int(datetime.fromisoformat(prev_raw.replace("Z", "")).timestamp() * 1000) if prev_raw else None
+    except Exception:
+        prev_epoch_ms = None
+    if prev_epoch_ms is None:
+        prev_epoch_ms = int(time.time() * 1000)
     rtc_ok, rtc_err = rtc_service.apply_user_wall_time(dt_obj)
     if not rtc_ok:
         return jsonify({"ok": False, "error": rtc_err or "Failed to set RTC time"}), 500
@@ -6446,6 +6571,20 @@ def _set_datetime_common():
         return jsonify({"ok": False, "error": str(e)}), 500
     applied = rtc_service.get_device_wall_datetime_payload()
     new_raw = (applied.get("datetime") or dt_obj.strftime("%Y-%m-%dT%H:%M:%S")).strip()
+    try:
+        new_epoch_ms = int(datetime.fromisoformat(new_raw.replace("Z", "")).timestamp() * 1000)
+    except Exception:
+        new_epoch_ms = int(dt_obj.timestamp() * 1000)
+    delta_ms = int(new_epoch_ms) - int(prev_epoch_ms)
+    if delta_ms != 0:
+        try:
+            data_service.shift_report_export_purge_schedule(delta_ms)
+        except Exception:
+            app.logger.exception("Failed shifting report export purge schedule after clock change")
+        try:
+            audit_service.shift_audit_export_purge_schedule(delta_ms)
+        except Exception:
+            app.logger.exception("Failed shifting audit export purge schedule after clock change")
     _audit(
         None,
         None,

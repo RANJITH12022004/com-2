@@ -294,6 +294,11 @@
                                 <input type="text" id="quick-batch-number" class="input-field" placeholder="Enter batch number"
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
+                            <div class="form-group full-width">
+                                <label>AR Number (optional)</label>
+                                <input type="text" id="quick-ar-number" class="input-field" placeholder="Enter AR number"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
                             <div class="create-recipe-section">
                                 <h3 class="create-recipe-section-title">Procedure</h3>
                                 <div class="validation-type-grid create-recipe-grid procedure-cards-grid">
@@ -452,6 +457,9 @@
                                 <span class="info-separator">|</span>
                                 <span class="info-label">Batch No:</span>
                                 <span class="info-value" id="run-batch-no">--</span>
+                                <span class="info-separator">|</span>
+                                <span class="info-label">AR No:</span>
+                                <span class="info-value" id="run-ar-no">N/A</span>
                                 <span class="info-separator">|</span>
                                 <span class="info-label">USP:</span>
                                 <span class="info-value" id="run-usp">--</span>
@@ -815,6 +823,10 @@
                                     <label>Batch Number</label>
                                     <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
                                 </div>
+                                <div class="form-group" id="load-recipe-ar-wrap">
+                                    <label for="load-recipe-ar-input">AR Number (optional)</label>
+                                    <input type="text" id="load-recipe-ar-input" class="input-field" placeholder="Enter AR number">
+                                </div>
                                 <div class="role-modal-buttons">
                                     <button type="button" class="btn-role-select btn-role-cancel" onclick="closeBatchNumberModal()">Cancel</button>
                                     <button type="button" class="btn-role-select btn-role-user" onclick="confirmBatchNumberAndLoad()">Load</button>
@@ -942,7 +954,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> A Reviewer or Admin must complete Pass/Fail and sign below. You cannot leave, log out, or open Profile until the report is approved.</div>
                         <div class="report-a4-sheet" id="report-a4-sheet">
                             <pre id="report-a4-pre" class="report-a4-pre" aria-label="Report preview"></pre>
                         </div>
@@ -1011,7 +1023,6 @@
                                     Thermal</button>
                                 <button class="btn-export" onclick="handleExportReport()">Export to USB</button>
                             </div>
-                            <button type="button" id="btn-report-approve-later" class="btn report-approve-later-btn" style="display: none;" onclick="deferReportApprovalLater()">Approve later</button>
                             <button class="btn-close" onclick="goToPage('reports')">Close</button>
                         </div>
                     </div>

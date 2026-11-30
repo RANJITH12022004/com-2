@@ -114,7 +114,7 @@ def classify_line(line: str) -> str:
         return "stopped"
     if s == "adapt,error":
         return "adapter_error"
-    if s == "error" or s.startswith("error:"):
+    if s == "error" or s.startswith("error:") or s.startswith("error,"):
         return "error"
     if _VAL_PROGRESS_RE.match(normalize_line(line)):
         return "progress"
@@ -569,7 +569,12 @@ def _hardware_error_result(result: dict) -> Optional[dict]:
         return {"ok": False, "error": "No response"}
     kind = result.get("kind")
     norm = normalize_line(result.get("normalized") or result.get("response") or "").lower()
-    if kind == "error" or norm == "error" or norm.startswith("error:"):
+    if (
+        kind == "error"
+        or norm == "error"
+        or norm.startswith("error:")
+        or norm.startswith("error,")
+    ):
         return {
             "ok": False,
             "error": norm or "error",
@@ -687,6 +692,16 @@ def send_command(
             if timeout is not None:
                 if _use_placeholder():
                     return placeholder
+                # MCU often drops the first command after power-on/idle.
+                # Retry instead of failing the whole call on the first silent TX.
+                if attempt < max_retries - 1:
+                    _append_uart_log("SYSTEM", f"Timeout on {cmd!r}, retry {attempt + 1}/{max_retries}")
+                    try:
+                        drain_queue(max_lines=200)
+                    except Exception:
+                        pass
+                    time.sleep(0.3)
+                    continue
                 return {"ok": False, "error": "Timeout", "cmd": cmd}
         except Exception as e:
             if attempt == max_retries - 1:
@@ -786,6 +801,8 @@ def cmd_start_friability(rpm: int):
         ignore_numeric_response=True,
         drain_before=True,
         clear_input=False,
+        timeout=8.0,
+        max_retries=3,
     )
     if not result.get("ok"):
         return result
@@ -920,6 +937,31 @@ def cmd_stop_friability():
     return last_result
 
 
+def _wake_mcu_before_init():
+    """Pulse the MCU so the first real init command is not the wake command."""
+    try:
+        drain_queue(max_lines=200)
+    except Exception:
+        pass
+    try:
+        # Best-effort wake; ignore result — silence is expected after long idle.
+        send_command(
+            "stop*",
+            ignore_numeric_response=True,
+            drain_before=True,
+            clear_input=False,
+            timeout=2.0,
+            max_retries=1,
+        )
+    except Exception:
+        pass
+    try:
+        drain_queue(max_lines=200)
+    except Exception:
+        pass
+    time.sleep(0.2)
+
+
 def _cmd_start_init_jog(rpm: int = FRIABILITY_INIT_RPM):
     """Forward jog at init RPM (bypasses normal 20–70 test range)."""
     try:
@@ -934,12 +976,20 @@ def _cmd_start_init_jog(rpm: int = FRIABILITY_INIT_RPM):
         drain_before=True,
         clear_input=False,
         timeout=6.0,
-        max_retries=1,
+        max_retries=3,
     )
     if not result.get("ok"):
         return result
     err = _hardware_error_result(result)
     if err:
+        # Current firmware may reject 12 RPM (error,rpm_range,20-70). Fall back to min test RPM.
+        norm = str(err.get("error") or err.get("normalized") or "").lower()
+        if "rpm_range" in norm and r != FRIABILITY_RPM_MIN:
+            _append_uart_log(
+                "SYSTEM",
+                f"Init jog {r} RPM rejected ({norm}); falling back to {FRIABILITY_RPM_MIN}",
+            )
+            return _cmd_start_init_jog(FRIABILITY_RPM_MIN)
         return err
     if not _ack_ok(result):
         norm = normalize_line(result.get("normalized") or "").lower()
@@ -954,13 +1004,23 @@ def _cmd_start_init_jog(rpm: int = FRIABILITY_INIT_RPM):
 def cmd_initialise():
     """Initialize drums: forward at 12 RPM, run initialise*, then always stop."""
     last_result: Dict[str, Any] = {"ok": False, "error": "initialize not acknowledged"}
+    _wake_mcu_before_init()
     jog = _cmd_start_init_jog(FRIABILITY_INIT_RPM)
     if not jog.get("ok"):
+        # First command after power/idle can still fail; wake again and retry once.
         try:
             cmd_stop_friability()
         except Exception:
             pass
-        return jog
+        time.sleep(0.4)
+        _wake_mcu_before_init()
+        jog = _cmd_start_init_jog(FRIABILITY_INIT_RPM)
+        if not jog.get("ok"):
+            try:
+                cmd_stop_friability()
+            except Exception:
+                pass
+            return jog
     try:
         for attempt in range(3):
             if attempt > 0:

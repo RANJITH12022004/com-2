@@ -92,4 +92,15 @@ def process_recipe_form_data(form_data: Dict[str, Any]) -> Dict[str, Any]:
         recipe["createdAt"] = datetime.utcnow().isoformat() + "Z"
     if "lastUsed" not in recipe:
         recipe["lastUsed"] = recipe.get("createdAt", "")
+    tol = recipe.get("friabilityTolerance")
+    if isinstance(tol, dict):
+        mode = str(tol.get("plausibility") or "absolute").strip().lower()
+        if mode not in ("absolute", "percentage"):
+            mode = "absolute"
+        cleaned = {
+            "lower": tol.get("lower"),
+            "upper": tol.get("upper"),
+            "plausibility": mode,
+        }
+        recipe["friabilityTolerance"] = cleaned
     return recipe

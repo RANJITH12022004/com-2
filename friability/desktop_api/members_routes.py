@@ -175,42 +175,7 @@ def register_members_routes(bp, kiosk):
             before_member = dict(member)
             disabled_by = str(user.get("username") or user.get("name") or "--").strip() or "--"
             disabled_user = str(member.get("username") or member.get("name") or "--").strip() or "--"
-            template_id = member.get("fingerprintTemplateId")
-            if template_id is not None:
-                try:
-                    import biometric_service
-
-                    deleted = biometric_service.delete_template(template_id)
-                    if not deleted.get("ok"):
-                        audit_event(
-                            kiosk,
-                            user,
-                            action="User disable",
-                            outcome="failed",
-                            entity_type="member",
-                            entity_id=member_id,
-                            entity_name=member.get("username") or member.get("name") or "",
-                            details=deleted.get("error")
-                            or "Failed to delete fingerprint template from sensor",
-                            target_user=member.get("username") or "",
-                            before=before_member,
-                            signature={
-                                "mode": "password_reconfirm",
-                                "username": verified.get("username"),
-                                "role": verified.get("role"),
-                            },
-                            extra={"templateId": template_id},
-                        )
-                        return jsonify(
-                            {
-                                "error": deleted.get("error")
-                                or "Failed to delete fingerprint template from sensor",
-                                "templateId": int(template_id),
-                            }
-                        ), 400
-                    data_service.clear_member_biometric(member_id)
-                except ImportError:
-                    pass
+            # Keep biometric template linked so disabled login can report Account disabled.
             member = data_service.disable_member(member_id)
             audit_event(
                 kiosk,
@@ -220,7 +185,7 @@ def register_members_routes(bp, kiosk):
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=member.get("username") or member.get("name") or "",
-                details="{} disabled {}".format(disabled_by, disabled_user),
+                details="Account disabled",
                 target_user=member.get("username") or "",
                 before=before_member,
                 after=member,
@@ -230,7 +195,6 @@ def register_members_routes(bp, kiosk):
                     "role": verified.get("role"),
                 },
                 extra={
-                    "templateIdFreed": template_id,
                     "disabledBy": disabled_by,
                     "disabledUser": disabled_user,
                 },
@@ -246,26 +210,21 @@ def register_members_routes(bp, kiosk):
     def desktop_members_unlock(user, member_id):
         try:
             before_member = data_service.get_member(member_id)
-            unlocked_by = str(user.get("username") or user.get("name") or "--").strip() or "--"
-            unlocked_user = str(
-                (before_member or {}).get("username") or (before_member or {}).get("name") or "--"
-            ).strip() or "--"
             sig = auth_store.desktop_signature(user)
             member = data_service.unlock_member(member_id)
             audit_event(
                 kiosk,
                 user,
-                action="User unlock",
+                action="User unlocked",
                 outcome="success",
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=member.get("username") or member.get("name") or "",
-                details="{} unlocked {}".format(unlocked_by, unlocked_user),
+                details="Account unlocked",
                 target_user=member.get("username") or "",
                 before=data_service.sanitize_member_for_client(before_member) if before_member else None,
                 after=data_service.sanitize_member_for_client(member) or member,
                 signature=sig,
-                extra={"unlockedBy": unlocked_by, "unlockedUser": unlocked_user},
             )
             safe = data_service.sanitize_member_for_client(member) or dict(member)
             return jsonify({"success": True, "member": safe}), 200
@@ -285,38 +244,7 @@ def register_members_routes(bp, kiosk):
             disabled_by = str(user.get("username") or user.get("name") or "--").strip() or "--"
             disabled_user = str(member.get("username") or member.get("name") or "--").strip() or "--"
             sig = auth_store.desktop_signature(user)
-            template_id = member.get("fingerprintTemplateId")
-            if template_id is not None:
-                try:
-                    import biometric_service
-
-                    deleted = biometric_service.delete_template(template_id)
-                    if not deleted.get("ok"):
-                        audit_event(
-                            kiosk,
-                            user,
-                            action="User disable",
-                            outcome="failed",
-                            entity_type="member",
-                            entity_id=member_id,
-                            entity_name=member.get("username") or member.get("name") or "",
-                            details=deleted.get("error")
-                            or "Failed to delete fingerprint template from sensor",
-                            target_user=member.get("username") or "",
-                            before=before_member,
-                            signature=sig,
-                            extra={"templateId": template_id},
-                        )
-                        return jsonify(
-                            {
-                                "error": deleted.get("error")
-                                or "Failed to delete fingerprint template from sensor",
-                                "templateId": int(template_id),
-                            }
-                        ), 400
-                    data_service.clear_member_biometric(member_id)
-                except ImportError:
-                    pass
+            # Keep biometric template linked so disabled login can report Account disabled.
             member = data_service.disable_member(member_id)
             audit_event(
                 kiosk,
@@ -326,13 +254,12 @@ def register_members_routes(bp, kiosk):
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=member.get("username") or member.get("name") or "",
-                details="{} disabled {}".format(disabled_by, disabled_user),
+                details="Account disabled",
                 target_user=member.get("username") or "",
                 before=before_member,
                 after=member,
                 signature=sig,
                 extra={
-                    "templateIdFreed": template_id,
                     "disabledBy": disabled_by,
                     "disabledUser": disabled_user,
                 },
@@ -349,28 +276,22 @@ def register_members_routes(bp, kiosk):
     def desktop_members_enable(user, member_id):
         try:
             before_member = data_service.get_member(member_id)
-            enabled_by = str(user.get("username") or user.get("name") or "--").strip() or "--"
-            enabled_user = str(
-                (before_member or {}).get("username")
-                or (before_member or {}).get("name")
-                or "--"
-            ).strip() or "--"
             sig = auth_store.desktop_signature(user)
             member = data_service.enable_member(member_id)
+            target = (member.get("username") or member.get("name") or "").strip() or "--"
             audit_event(
                 kiosk,
                 user,
-                action="User enable",
+                action="User enabled",
                 outcome="success",
                 entity_type="member",
                 entity_id=member_id,
-                entity_name=member.get("username") or member.get("name") or "",
-                details="{} enabled {}".format(enabled_by, enabled_user),
-                target_user=member.get("username") or "",
+                entity_name=target,
+                details="Account enabled",
+                target_user=target,
                 before=data_service.sanitize_member_for_client(before_member) if before_member else None,
                 after=data_service.sanitize_member_for_client(member) or member,
                 signature=sig,
-                extra={"enabledBy": enabled_by, "enabledUser": enabled_user},
             )
             safe = data_service.sanitize_member_for_client(member) or dict(member)
             return jsonify({"success": True, "member": safe}), 200
@@ -559,15 +480,16 @@ def register_members_routes(bp, kiosk):
                 )
 
             if not eligible:
+                _vname = str(verifier.get("username") or username or "--").strip() or "--"
                 audit_event(
                     kiosk,
-                    user,
+                    verifier if isinstance(verifier, dict) else {"username": _vname, "role": verifier_role},
                     action="Approval verification",
                     outcome="denied",
                     entity_type="verification",
                     entity_name=purpose,
-                    details="Verifier lacks required permission",
-                    target_user=verifier.get("username") or username,
+                    details="{} tried to approve but does not have approval permission".format(_vname),
+                    target_user=_vname,
                     extra={"purpose": purpose, "verifierRole": verifier_role, "method": method},
                 )
                 return jsonify(

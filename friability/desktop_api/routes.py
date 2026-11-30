@@ -218,8 +218,8 @@ def create_blueprint(kiosk):
                 if status == "disabled":
                     log_audit(
                         attempted_user,
-                        "Desktop login",
-                        "{} disabled account tried to login".format(attempted_user["username"]),
+                        "Login",
+                        "{} tried to log in. Account is disabled.".format(attempted_user["username"]),
                         outcome="denied",
                         extra={"accountStatus": "disabled"},
                     )
@@ -227,8 +227,8 @@ def create_blueprint(kiosk):
                 if status == "locked":
                     log_audit(
                         attempted_user,
-                        "Desktop login",
-                        "{} locked account tried to login".format(attempted_user["username"]),
+                        "Login",
+                        "{} tried to log in. Account is locked.".format(attempted_user["username"]),
                         outcome="denied",
                         extra={"accountStatus": "locked"},
                     )
@@ -241,6 +241,8 @@ def create_blueprint(kiosk):
                         failed_attempt = int(updated.get("failedAttempts") or 0)
                     except (TypeError, ValueError):
                         failed_attempt = 0
+                    remaining = max(0, 3 - failed_attempt)
+                    attempt_n = min(max(failed_attempt, 1), 3)
                     attempted_user = {
                         "username": updated.get("username") or username,
                         "name": updated.get("name") or updated.get("username") or username,
@@ -248,28 +250,52 @@ def create_blueprint(kiosk):
                     }
                     log_audit(
                         attempted_user,
-                        "Desktop login",
-                        "{} entered wrong password (attempt {}/3)".format(
-                            attempted_user["username"], min(failed_attempt, 3)
+                        "Login",
+                        "Invalid password for {}: attempt {}/3".format(
+                            attempted_user["username"], attempt_n
                         ),
                         outcome="denied",
-                        extra={"failedAttempt": failed_attempt, "maximumAttempts": 3},
+                        extra={
+                            "failedAttempts": failed_attempt,
+                            "remainingAttempts": remaining,
+                            "attempt": attempt_n,
+                        },
                     )
                     if str(updated.get("status") or "").strip().lower() == "locked":
+                        log_audit(
+                            attempted_user,
+                            "Login",
+                            "{} tried to log in. Account is locked.".format(
+                                attempted_user["username"]
+                            ),
+                            outcome="denied",
+                        )
+                        log_audit(
+                            attempted_user,
+                            "User locked",
+                            "Account locked for {} after failed password attempts (3/3)".format(
+                                attempted_user["username"]
+                            ),
+                            outcome="denied",
+                            extra={
+                                "status": "locked",
+                                "failedAttempts": failed_attempt,
+                            },
+                        )
                         return jsonify({
                             "error": "Account locked. Contact admin.",
                             "remainingAttempts": 0,
                         }), 403
                     body = {
                         "error": "Invalid username or password.",
-                        "remainingAttempts": max(0, 3 - failed_attempt),
+                        "remainingAttempts": remaining,
                     }
                     return jsonify(body), 401
                 attempted = username or "--"
                 log_audit(
                     {"username": attempted, "name": attempted, "role": "--"},
-                    "Desktop login",
-                    "{} entered wrong password (unknown user)".format(attempted),
+                    "Login",
+                    "Invalid password for {} (unknown user)".format(attempted),
                     outcome="denied",
                     extra={"unknownUser": True},
                 )

@@ -7,8 +7,8 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Friability Tester</title>
-    <link rel="stylesheet" href="/styles.css?v=20261126theme" id="app-main-css"
-        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20261126theme'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
+    <link rel="stylesheet" href="/styles.css?v=20261128ux" id="app-main-css"
+        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20261128ux'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
 </head>
 
 <body>
@@ -293,7 +293,7 @@
                 <!-- Home Page -->
                 <div class="page active" id="page-home">
                     <div class="test-options">
-                        <div class="test-card" onclick="startQuickTest()" style="cursor: pointer;">
+                        <div class="test-card" data-rbac-nav="quick-test" onclick="startQuickTest()" style="cursor: pointer;">
                             <div class="test-icon">
                                 <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2">
@@ -304,7 +304,7 @@
                             <p>Perform a quick friability test without saving a recipe</p>
                         </div>
 
-                        <div class="test-card" onclick="startRecipeTest()" style="cursor: pointer;">
+                        <div class="test-card" data-rbac-nav="recipe-test" onclick="startRecipeTest()" style="cursor: pointer;">
                             <div class="test-icon">
                                 <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2">
@@ -314,18 +314,6 @@
                             </div>
                             <h2>Load Recipe</h2>
                             <p>Test with saved recipe and tolerance checks</p>
-                        </div>
-
-                        <div class="test-card" onclick="manageRecipes()" style="cursor: pointer;">
-                            <div class="test-icon">
-                                <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
-                                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
-                                </svg>
-                            </div>
-                            <h2>Manage Recipe</h2>
-                            <p>Create, edit, or delete friability test recipes</p>
                         </div>
                     </div>
                 </div>
@@ -413,6 +401,10 @@
                             <div class="form-group">
                                 <label>Batch Number</label>
                                 <input type="text" id="quick-batch-number" class="input-field" placeholder="">
+                            </div>
+                            <div class="form-group">
+                                <label>AR Number (optional)</label>
+                                <input type="text" id="quick-ar-number" class="input-field" placeholder="Enter AR number">
                             </div>
                             <div class="form-group">
                                 <label>Speed (RPM)</label>
@@ -536,10 +528,69 @@
                                 <label>Rotation Count</label>
                                 <input type="number" id="recipe-tablet-count" class="input-field" min="1" max="10000" placeholder="">
                             </div>
+                            <div class="form-group full-width friability-tolerance-control">
+                                <label>Friability Tolerance</label>
+                                <button type="button" class="btn btn-primary friability-tolerance-set-btn" onclick="openFriabilityTolerancePage('create-recipe-step1')">Set Tolerance</button>
+                                <p class="friability-tolerance-status" id="recipe-tolerance-status">Not set</p>
+                            </div>
                         </div>
                         <button type="button" class="btn btn-primary validation-start-btn" onclick="saveRecipeFromParams()">
                             Save Recipe
                         </button>
+                    </div>
+                </div>
+
+                <!-- Friability Tolerance Page -->
+                <div class="page" id="page-friability-tolerance">
+                    <div class="param-tolerance-page friability-tolerance-page">
+                        <h2 class="param-tolerance-title">Tolerance for Friability</h2>
+                        <div class="param-tolerance-body">
+                            <div class="tolerance-layout friability-tolerance-layout">
+                                <div class="tolerance-column tolerance-negative">
+                                    <div class="tolerance-button tolerance-minus-btn" aria-hidden="true">
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
+                                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                                        </svg>
+                                    </div>
+                                    <div class="tolerance-fields-group">
+                                        <div class="tolerance-field-item">
+                                            <label class="tolerance-field-label" for="tol-lower" id="tol-lower-label">Weight Loss (GM)</label>
+                                            <input type="text" id="tol-lower" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value"
+                                                onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="tolerance-column tolerance-plausibility-col">
+                                    <div class="plausibility-section">
+                                        <label class="plausibility-label">Plausibility</label>
+                                        <div class="plausibility-buttons">
+                                            <button type="button" class="plausibility-btn active" id="tol-plausibility-absolute" data-plausibility="absolute" onclick="selectFriabilityPlausibility('absolute')">Absolute</button>
+                                            <button type="button" class="plausibility-btn" id="tol-plausibility-percentage" data-plausibility="percentage" onclick="selectFriabilityPlausibility('percentage')">Percentage</button>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="tolerance-column tolerance-positive">
+                                    <div class="tolerance-button tolerance-plus-btn" aria-hidden="true">
+                                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round">
+                                            <line x1="12" y1="5" x2="12" y2="19"></line>
+                                            <line x1="5" y1="12" x2="19" y2="12"></line>
+                                        </svg>
+                                    </div>
+                                    <div class="tolerance-fields-group">
+                                        <div class="tolerance-field-item">
+                                            <label class="tolerance-field-label" for="tol-upper" id="tol-upper-label">Weight Gain (GM)</label>
+                                            <input type="text" id="tol-upper" class="tolerance-input-field" inputmode="decimal" placeholder="Enter value"
+                                                onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <p id="friability-tolerance-error" class="tolerance-error-msg" style="display: none;"></p>
+                        <div class="param-tolerance-actions">
+                            <button type="button" class="btn tolerance-btn-cancel" onclick="cancelFriabilityTolerance()">Cancel</button>
+                            <button type="button" class="btn tolerance-btn-next" onclick="saveFriabilityTolerance()">Save &amp; Continue</button>
+                        </div>
                     </div>
                 </div>
 
@@ -626,6 +677,10 @@
                                     <label>Batch Number</label>
                                     <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
                                 </div>
+                                <div class="form-group" id="load-recipe-ar-wrap">
+                                    <label for="load-recipe-ar-input">AR Number (optional)</label>
+                                    <input type="text" id="load-recipe-ar-input" class="input-field" placeholder="Enter AR number">
+                                </div>
                                 <div class="role-modal-buttons">
                                     <button type="button" class="btn-role-select btn-role-cancel" onclick="closeBatchNumberModal()">Cancel</button>
                                     <button type="button" class="btn-role-select btn-role-user" onclick="confirmBatchNumberAndLoad()">Load</button>
@@ -647,6 +702,10 @@
                             <div class="tr-header-block">
                                 <span class="tr-label">Batch</span>
                                 <span class="tr-value" id="tr-batch-number">--</span>
+                            </div>
+                            <div class="tr-header-block" id="tr-ar-number-wrap" style="display: none;">
+                                <span class="tr-label">AR No</span>
+                                <span class="tr-value" id="tr-ar-number">--</span>
                             </div>
                             <div class="tr-header-block">
                                 <span class="tr-label">Speed</span>
@@ -858,6 +917,16 @@
                                 </svg>
                                 <span>Validation Reports</span>
                             </button>
+                            <button class="reports-filter-btn reports-filter-unapproved"
+                                onclick="filterReports('unapproved')">
+                                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <circle cx="12" cy="12" r="10"></circle>
+                                    <line x1="12" y1="8" x2="12" y2="12"></line>
+                                    <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                                </svg>
+                                <span>Unapproved Reports</span>
+                            </button>
                             <button class="reports-filter-btn reports-filter-audit" onclick="filterReports('audit')">
                                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2">
@@ -869,7 +938,7 @@
                                 </svg>
                                 <span>Audit Trails</span>
                             </button>
-                            <button class="reports-filter-btn reports-filter-export" onclick="exportFilteredReports()">
+                            <button class="reports-filter-btn reports-filter-export" onclick="goToPage('export')">
                                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2">
                                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -963,7 +1032,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval. If power is interrupted during a completed test awaiting approval (and not deferred), the report will be saved as Not Completed (power interruption). Operator stops stay Not Completed.</div>
                         <div class="report-preview-container report-print-template" id="report-content">
                             <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
                             <div id="report-legacy-preview">
@@ -1001,12 +1070,16 @@
                                 <h3>TEST INFORMATION</h3>
                                 <table class="report-info-table">
                                     <tr>
-                                        <th>PRODUCT NAME</th>
+                                        <th>PRODUCT</th>
                                         <td id="report-product-name" colspan="3"></td>
                                     </tr>
                                     <tr>
                                         <th>BATCH NO</th>
                                         <td id="report-batch-number" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>AR NO</th>
+                                        <td id="report-ar-number" colspan="3"></td>
                                     </tr>
                                     <tr>
                                         <th>REPORT/TEST START</th>
@@ -1025,13 +1098,14 @@
                                 <table class="report-test-data-table" id="report-test-data-table">
                                     <thead>
                                         <tr id="report-test-data-header">
-                                            <th>S.NO</th>
-                                            <th>INITIAL WEIGHT (W1 gms)</th>
-                                            <th>FINAL WEIGHT (W2 gms)</th>
-                                            <th>DIFFERENCE (W2-W1 gms)</th>
-                                            <th>FRIABILITY %</th>
-                                            <th>TREND</th>
-                                            <th>RESULT</th>
+                                            <th>Sr.</th>
+                                            <th>Drum</th>
+                                            <th>W1 (gm)</th>
+                                            <th>W2 (gm)</th>
+                                            <th>Difference (gm)</th>
+                                            <th>Percentage Friability</th>
+                                            <th>Acceptance Limit (%)</th>
+                                            <th>Results</th>
                                         </tr>
                                     </thead>
                                     <tbody id="report-test-data-body"></tbody>
@@ -1197,7 +1271,7 @@
                                     <td id="recipe-print-next-validation"></td>
                                 </tr>
                             </table>
-                            <h3 id="recipe-print-product">Product Name</h3>
+                            <h3 id="recipe-print-product-heading">Product: <span id="recipe-print-product">--</span></h3>
                             <table>
                                 <tr>
                                     <th>USP</th>
@@ -1807,7 +1881,7 @@
                             </div>
                         </div>
                         <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
-<table id="user-groups-table" class="members-table" style="width:100%;">
+<table id="user-groups-table" class="member-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -1831,7 +1905,7 @@
                             </div>
                         </div>
                         <div id="disabled-user-groups-empty-state" class="empty-state" style="display:none;">No disabled profile powers.</div>
-                        <table id="disabled-user-groups-table" class="members-table" style="width:100%;">
+                        <table id="disabled-user-groups-table" class="member-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -1906,7 +1980,7 @@
                             <span>Register Fingerprint</span>
                         </button>
                         <div class="add-member-actions members-actions-row">
-                            <button class="btn btn-secondary" onclick="skipMemberBiometricEnrollment()">Skip for Now</button>
+                            <button id="member-biometric-skip-btn" class="btn btn-secondary" onclick="skipMemberBiometricEnrollment()">Skip for Now</button>
                             <button class="btn btn-secondary" onclick="backToMemberAfterBiometric()">Back to Members</button>
                         </div>
                     </div>
@@ -2077,10 +2151,10 @@
         </main>
     </div>
     <div id="keyboard-root"></div>
-    <script src="/keyboard.js?v=3"></script>
+    <script src="/keyboard.js?v=5"></script>
     <script src="/input-focus.js?v=1"></script>
-    <script src="/rbac.js?v=7"></script>
-    <script src="/script.js?v=20261126theme"></script>
+    <script src="/rbac.js?v=10"></script>
+    <script src="/script.js?v=20261128prod3"></script>
 </body>
 
 </html>

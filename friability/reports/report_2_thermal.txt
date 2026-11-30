@@ -1,93 +1,61 @@
+Raise lab Equipment
+Friability Test Report
 ================================
-
-RAISE LAB EQUIPMENT
-
-
-TAP DENSITY TEST REPORT
-
-
-Company: RAM
-
-Model No: THYY
-
-Serial No: THY
-
-Location: dd
-
-Instrument ID: qq
-
-Last Val: 18-05-2026
-
-Next Val Due: 18-08-2026
-
-TEST INFORMATION
-
-Product: TEST
-
-Batch: dfyvh
-
+General Information:
+Company Name: RAM
+Model No.: THYY
+Serial No.: THY
+Instrument ID.: qq
+================================
+Product and In-Process
+Test Parameter Information:
+Product Code: TEST
+Test Method: Count
+Batch No.: dfyvh
+AR No: N/A
+Rotation: 1210
+RPM: 300
+Duration: 00:02:20
 Test Start Date: 18/05/2026
-
 Test Start Time: 17:32:59
-
+================================
+In-Process Test Data:
+Sr: 01
+Drum: Drum 1
+W1(gm): --
+W2(gm): --
+Diff(gm): --
+%Friab: --
+AccLim(%): N/A
+Results: --
+--------------------------------
+Sr: 02
+Drum: Drum 2
+W1(gm): --
+W2(gm): --
+Diff(gm): --
+%Friab: --
+AccLim(%): N/A
+Results: --
+================================
+In-Process Test
+Completion Details:
 Completed Date: 18/05/2026
-
 Completed Time: 17:35:20
-
 Test Status: Aborted
-
-
-Test Duration: 140 s
-
-
+Comment: --
 ================================
-
-TEST DATA
-
---------------------------------
-
- #   Vol    dV   Blk    Tap
-
---------------------------------
-
- 1    20     0    10     10
-
- 2    20     0    10     10
-
-
---------------------------------
-
-
-
-================================
-
-STATISTICS
-
-N/A
-
-********************************
-
-
-
-APPROVAL
-
-Operated by: Factory
-
-Employee ID: RLERLT
-
-Approval Result: --
-
+User Details:
+Username: Factory
+User ID: RLERLT
 Approved By: --
-
-Approved At: --
-
-Approval Remarks: 
-
-================================
-
-
-Printed Date: 18-05-2026
-Printed Time: 17:35:33
+User ID: --
+Printed By: --
+User ID: --
+Printed Date: --
+Printed Time: --
+Page No. 1 of 1
+----------------****************
 
 
 

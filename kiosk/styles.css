@@ -72,6 +72,7 @@ body {
     -moz-osx-font-smoothing: grayscale;
     line-height: 1.4;
     font-size: 15px;
+    color: var(--text-primary);
 }
 
 /* ===== LAYOUT - Fixed 1024x600 ===== */
@@ -8846,6 +8847,12 @@ body.keyboard-open #page-member-biometric.active {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    color: var(--text-primary);
+}
+
+.member-biometric-summary-row strong {
+    color: var(--text-primary);
+    font-weight: 700;
 }
 
 .member-biometric-label {
@@ -11367,3 +11374,43 @@ textarea.input-field:focus {
 
 /* neutralize legacy black member td */
 .member-table td { color: var(--text-primary) !important; }
+
+/* Register Fingerprint: force LeakTest-readable text on dark navy UI */
+:root {
+    --surface-elevated: var(--bg-elevated);
+}
+html,
+body {
+    color: var(--text-primary);
+}
+#page-member-biometric,
+#page-member-biometric .add-member-container,
+#page-member-biometric .member-biometric-summary,
+#page-member-biometric .member-biometric-instructions,
+#page-member-biometric .login-biometric-btn,
+#page-member-biometric .login-biometric-btn span {
+    color: var(--text-primary) !important;
+}
+#page-member-biometric .member-biometric-label {
+    color: var(--text-muted) !important;
+}
+#page-member-biometric .member-biometric-summary-row strong,
+#page-member-biometric #member-biometric-name,
+#page-member-biometric #member-biometric-username,
+#page-member-biometric #member-biometric-role {
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+}
+#page-member-biometric .section-title {
+    color: var(--text-primary) !important;
+    -webkit-text-fill-color: var(--text-primary) !important;
+    background: none !important;
+}
+#page-member-biometric .member-biometric-summary {
+    background: var(--bg-elevated) !important;
+    border-color: var(--glass-border) !important;
+}
+#page-member-biometric .biometric-icon {
+    color: rgba(255, 255, 255, 0.8) !important;
+}
+

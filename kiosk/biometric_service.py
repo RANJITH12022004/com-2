@@ -168,6 +168,8 @@ def _exec(cmd_payload, timeout_sec=2.0):
             pkt_type, payload = _read_response(ser, timeout_sec=timeout_sec)
     except FileNotFoundError:
         return _hardware_unavailable_response()
+    except (TimeoutError, ValueError) as exc:
+        return {"ok": False, "hardwarePresent": sensor_available(), "error": str(exc), "code": None}
     except OSError as exc:
         return {"ok": False, "hardwarePresent": sensor_available(), "error": str(exc), "code": None}
     if pkt_type != 0x07 or not payload:
@@ -264,15 +266,21 @@ def _capture_to_buffer(buffer_id, timeout_sec=10.0):
     return _exec(bytes([_CMD_IMAGE_2_TZ, buffer_id]), timeout_sec=2.0)
 
 
-
 def capture_enroll_finger(buffer_id, timeout_sec=10.0):
-    """Capture one fingerprint image into enroll buffer 1 or 2."""
+    """Capture one fingerprint image into enroll buffer 1 or 2.
+
+    Important: do NOT issue GenImg/verify between buffer1 and buffer2/RegModel.
+    Extra GenImg traffic after Img2Tz(1) can invalidate CharBuffer1 on some R307 modules
+    and makes RegModel always return "fingerprints do not match".
+    """
     buffer_id = int(buffer_id)
     if buffer_id not in (0x01, 0x02):
         return {"ok": False, "error": "buffer_id must be 1 or 2"}
-    verify = verify_sensor()
-    if not verify.get("ok"):
-        return verify
+    # Only verify once before the first enroll buffer. Buffer 2 must go straight to capture.
+    if buffer_id == 0x01:
+        verify = verify_sensor()
+        if not verify.get("ok"):
+            return verify
     return _capture_to_buffer(buffer_id, timeout_sec=timeout_sec)
 
 
@@ -281,20 +289,22 @@ def finalize_enroll(template_id):
     template_id = int(template_id)
     if template_id <= 0 or template_id > 1000:
         return {"ok": False, "error": "templateId must be between 1 and 1000"}
-    verify = verify_sensor()
-    if not verify.get("ok"):
-        return verify
+    # Do not VerifyPassword / Delete here — any command except RegModel/Store after
+    # Img2Tz(1)+Img2Tz(2) risks losing the in-RAM model on this sensor.
     model = _exec(bytes([_CMD_REG_MODEL]), timeout_sec=2.0)
     if not model.get("ok"):
+        if _logger:
+            _logger.warning("[BIOMETRIC] RegModel failed code=%s err=%s", model.get("code"), model.get("error"))
         if model.get("code") == _CONFIRM_ENROLL_MISMATCH:
             return {"ok": False, "error": "Fingerprints do not match. Use the same finger for both scans.", "code": model.get("code")}
         return model
     store_payload = bytes([_CMD_STORE, 0x01]) + template_id.to_bytes(2, "big")
     stored = _exec(store_payload, timeout_sec=2.0)
     if not stored.get("ok"):
+        if _logger:
+            _logger.warning("[BIOMETRIC] Store failed id=%s code=%s err=%s", template_id, stored.get("code"), stored.get("error"))
         return stored
     return {"ok": True, "templateId": template_id}
-
 
 def enroll(template_id, capture_timeout_sec=10.0):
     template_id = int(template_id)

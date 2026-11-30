@@ -565,7 +565,7 @@ def _load_reports_raw():
 def report_visible_in_list(report: Dict[str, Any]) -> bool:
     """Approved reports and power-loss aborted reports appear in the reports list.
 
-    Pending drafts stay hidden until a reviewer/Admin approves them.
+    Pending drafts stay hidden until Approve later → Unapproved, or full approval.
     """
     if not isinstance(report, dict):
         return False
@@ -577,11 +577,22 @@ def report_visible_in_list(report: Dict[str, Any]) -> bool:
 
 
 def list_reports(filter_type="all", include_pending=False):
-    """List reports, optionally filtered by type."""
+    """List reports, optionally filtered by type. Pending hidden unless unapproved/include_pending."""
     reports = _load_reports_raw()
+    if filter_type == "unapproved":
+        include_pending = True
     if not include_pending:
         reports = [r for r in reports if report_visible_in_list(r)]
-    if filter_type and filter_type != "all":
+    if filter_type == "unapproved":
+        def _pending_approval_report(r):
+            if not isinstance(r, dict):
+                return False
+            st = str(r.get("reportApprovalStatus") or "").strip().lower()
+            rt = str(r.get("type") or "").strip().lower()
+            return st == "pending" and rt in ("test", "validation")
+
+        reports = [r for r in reports if _pending_approval_report(r)]
+    elif filter_type and filter_type != "all":
         reports = [r for r in reports if r.get("type") == filter_type]
 
     def sort_key(r):
@@ -890,95 +901,81 @@ def get_password_policy_for_members() -> Dict[str, Any]:
     }
 
 
-def _compute_password_cycle_state(
-    anchor: datetime,
-    period_days: int,
-    plc_dt: datetime,
-    now_dt: datetime,
-) -> Dict[str, Any]:
-    """
-    Rolling password-expiry cycles anchored to installation date.
+def _device_wall_now() -> datetime:
+    """Kiosk wall clock. Falls back to the OS clock if the RTC cannot be read."""
+    try:
+        import rtc_service
 
-    First enforcement boundary: installationDate + periodDays + 1 day
-    (e.g. install 01-03 with 30 days => enforce from 01-04).
-    Later boundaries: every periodDays after that first boundary.
-    Expired when passwordLastChangedAt is before the current cycle start.
-    """
-    if period_days < 1:
-        return {"expired": False, "reason": "invalid-policy"}
+        dt = rtc_service.read_rtc_wall_datetime()
+        if dt is not None:
+            if getattr(dt, "tzinfo", None) is not None:
+                dt = dt.replace(tzinfo=None)
+            return dt
+    except Exception:
+        pass
+    now_dt = datetime.now()
     if now_dt.tzinfo is not None:
         now_dt = now_dt.replace(tzinfo=None)
-    if plc_dt.tzinfo is not None:
-        plc_dt = plc_dt.replace(tzinfo=None)
-    if anchor.tzinfo is not None:
-        anchor = anchor.replace(tzinfo=None)
-    # Compare on calendar dates so time-of-day on password change does not skip a cycle.
-    anchor_day = datetime(anchor.year, anchor.month, anchor.day)
-    now_day = datetime(now_dt.year, now_dt.month, now_dt.day)
-    plc_day = datetime(plc_dt.year, plc_dt.month, plc_dt.day)
+    return now_dt
 
-    if now_day < anchor_day:
-        first = anchor_day + timedelta(days=period_days + 1)
-        return {
-            "expired": False,
-            "reason": "before-anchor",
-            "expiresOn": first.strftime("%Y-%m-%d"),
-            "cycleStart": first.strftime("%Y-%m-%dT%H:%M:%S"),
-            "nextCycleStart": first.strftime("%Y-%m-%dT%H:%M:%S"),
-            "passwordLastChangedAt": plc_day.strftime("%Y-%m-%dT%H:%M:%S"),
-            "periodDays": period_days,
-            "cycleIndex": 0,
-        }
 
-    first_boundary = anchor_day + timedelta(days=period_days + 1)
-    if now_day < first_boundary:
-        return {
-            "expired": False,
-            "reason": "before-first-cycle",
-            "expiresOn": first_boundary.strftime("%Y-%m-%d"),
-            "cycleStart": first_boundary.strftime("%Y-%m-%dT%H:%M:%S"),
-            "nextCycleStart": first_boundary.strftime("%Y-%m-%dT%H:%M:%S"),
-            "passwordLastChangedAt": plc_day.strftime("%Y-%m-%dT%H:%M:%S"),
-            "periodDays": period_days,
-            "cycleIndex": 0,
-        }
-
-    days_past = (now_day - first_boundary).days
-    cycle_index = days_past // period_days  # 0 = first enforceable cycle
-    cycle_start = first_boundary + timedelta(days=cycle_index * period_days)
-    next_cycle = cycle_start + timedelta(days=period_days)
-    expired = plc_day < cycle_start
-    return {
-        "expired": bool(expired),
-        "reason": "expired" if expired else "ok",
-        "expiresOn": (cycle_start if expired else next_cycle).strftime("%Y-%m-%d"),
-        "cycleStart": cycle_start.strftime("%Y-%m-%dT%H:%M:%S"),
-        "nextCycleStart": next_cycle.strftime("%Y-%m-%dT%H:%M:%S"),
-        "passwordLastChangedAt": plc_day.strftime("%Y-%m-%dT%H:%M:%S"),
-        "periodDays": period_days,
-        "cycleIndex": int(cycle_index) + 1,
-    }
+def _password_changed_local(member: Dict[str, Any]) -> datetime:
+    """Local wall time of the last password change (UTC stamps converted to local)."""
+    raw = member.get("passwordLastChangedAt") or member.get("createdAt")
+    s = str(raw or "").strip()
+    if not s:
+        return datetime.min
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except Exception:
+        return datetime.min
+    if dt.tzinfo is not None:
+        dt = dt.astimezone().replace(tzinfo=None)
+    return dt
 
 
 def get_member_password_expiry_state(member: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any]:
     """
-    Compute password expiry status for a non-factory member.
-    Global rolling cycles: installationDate + N * periodDays (first boundary at +period+1).
+    Compute password expiry for a non-factory member.
+
+    Boundaries repeat from the installation date:
+    installationDate + k * passwordResetPeriodDays.
+    The active boundary is the latest one on or before today.
+    The password is expired when that boundary exists and the last change
+    is before it.
     """
     policy = get_password_policy_for_members()
     if not policy.get("enabled"):
         return {"expired": False, "reason": "policy-disabled"}
     anchor = policy.get("installationDate")
     period_days = int(policy.get("periodDays") or 0)
-    now_dt = now or datetime.now()
+    now_dt = now or _device_wall_now()
+    if now_dt.tzinfo is not None:
+        now_dt = now_dt.replace(tzinfo=None)
     if not anchor or period_days < 1:
         return {"expired": False, "reason": "invalid-policy"}
-    plc_dt = _parse_isoish_datetime(member.get("passwordLastChangedAt")) or _parse_isoish_datetime(
-        member.get("createdAt")
-    )
-    if not plc_dt:
-        plc_dt = datetime.min
-    return _compute_password_cycle_state(anchor, period_days, plc_dt, now_dt)
+    anchor_day = anchor.replace(hour=0, minute=0, second=0, microsecond=0)
+    today = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    if today < anchor_day:
+        return {"expired": False, "reason": "before-anchor"}
+    elapsed_days = (today - anchor_day).days
+    cycles = elapsed_days // period_days
+    if cycles < 1:
+        return {
+            "expired": False,
+            "reason": "before-first-boundary",
+            "periodDays": period_days,
+        }
+    boundary = anchor_day + timedelta(days=cycles * period_days)
+    plc_dt = _password_changed_local(member)
+    expired = plc_dt < boundary
+    return {
+        "expired": bool(expired),
+        "expiresOn": boundary.strftime("%Y-%m-%d"),
+        "cycleStart": boundary.strftime("%Y-%m-%dT%H:%M:%S"),
+        "passwordLastChangedAt": plc_dt.strftime("%Y-%m-%dT%H:%M:%S") if plc_dt != datetime.min else "",
+        "periodDays": period_days,
+    }
 
 
 def save_member(member_data: Dict[str, Any], acting_user_id: Optional[Any] = None) -> int:
@@ -1280,38 +1277,22 @@ def record_successful_login(username: str) -> Optional[Dict[str, Any]]:
 
 
 def unlock_member(member_id: int) -> Dict[str, Any]:
-    """Reactivate a locked account; admin must then set a temporary password."""
+    """Reactivate a locked account and require a password reset on next login."""
     m = get_member(member_id)
     if not m:
         raise ValueError("Member not found")
     if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
+    # Clear lockout counter so the next wrong password does not instantly re-lock.
     m["failedAttempts"] = 0
-    # Temp password + mustChangePassword are applied by reset-password after unlock.
-    _save_member_record(m)
-    return m
-
-
-def apply_admin_temporary_password(member_id: int, new_password: str) -> Dict[str, Any]:
-    """Set an admin temporary password and require the user to change it on next login."""
-    m = get_member(member_id)
-    if not m:
-        raise ValueError("Member not found")
-    if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
-        raise ValueError("The factory user cannot be modified.")
-    pwd = str(new_password or "")
-    if not pwd:
-        raise ValueError("New password is required.")
-    m["password"] = pwd
-    m["passwordLastChangedAt"] = datetime.utcnow().isoformat() + "Z"
-    m["status"] = "active"
-    m["failedAttempts"] = 0
+    # Force password reset before the user can use the app again.
     m["mustChangePassword"] = True
-    _set_creation_password_commitment(m, pwd)
+    current_password = str(m.get("password") or "")
+    if current_password:
+        _set_creation_password_commitment(m, current_password)
     _save_member_record(m)
     return m
-
 
 
 def disable_member(member_id: int) -> Dict[str, Any]:
@@ -1327,14 +1308,13 @@ def disable_member(member_id: int) -> Dict[str, Any]:
 
 
 def enable_member(member_id: int) -> Dict[str, Any]:
-    """Reactivate a disabled account; admin must then set a temporary password."""
+    """Set member status to active. Preserves failedAttempts."""
     m = get_member(member_id)
     if not m:
         raise ValueError("Member not found")
     if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
-    # Temp password + mustChangePassword are applied by reset-password after enable.
     _save_member_record(m)
     return m
 
@@ -1798,6 +1778,22 @@ def stage_report_export_pending(
     _save_report_export_schedule(state)
 
 
+
+
+def reject_report_export_pending(export_id: str):
+    '''Operator reported USB copy unsuccessful: drop staged pending (no purge).'''
+    want = str(export_id or "").strip()
+    if not want:
+        return None
+    state = _load_report_export_schedule()
+    staged = state.get("staged") if isinstance(state.get("staged"), dict) else {}
+    if str(staged.get("export_id") or "").strip() != want:
+        return None
+    out = dict(staged)
+    state.pop("staged", None)
+    _save_report_export_schedule(state)
+    return out
+
 def confirm_report_export_verified(export_id: str) -> Optional[Dict[str, Any]]:
     """Operator confirmed USB export OK: schedule purge in 24h."""
     import time
@@ -1847,6 +1843,35 @@ def run_due_report_export_purge(reports_dir: Optional[pathlib.Path] = None) -> O
     out["purged_at_ms"] = now_ms
     out["reports_removed"] = len(report_ids)
     return out
+
+
+def shift_report_export_purge_schedule(delta_ms: int) -> bool:
+    """Shift pending report export purge times when the device wall clock jumps."""
+    try:
+        delta = int(delta_ms)
+    except (TypeError, ValueError):
+        return False
+    if delta == 0:
+        return False
+    state = _load_report_export_schedule()
+    scheduled = state.get("scheduled") if isinstance(state.get("scheduled"), dict) else None
+    if not scheduled:
+        return False
+    changed = False
+    for key in ("purge_at_ms", "confirmed_at_ms", "exported_at_ms"):
+        raw = scheduled.get(key)
+        if raw is None:
+            continue
+        try:
+            scheduled[key] = int(raw) + delta
+            changed = True
+        except (TypeError, ValueError):
+            continue
+    if not changed:
+        return False
+    state["scheduled"] = scheduled
+    _save_report_export_schedule(state)
+    return True
 
 
 # ---- Backward-compatible wrappers (legacy batch API / tests) ----
