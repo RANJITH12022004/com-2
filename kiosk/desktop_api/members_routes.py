@@ -356,8 +356,9 @@ def register_members_routes(bp, kiosk):
                 return jsonify({"error": str(e)}), 400
             name_in = "name" in payload and str(payload.get("name") or "").strip()
             pwd_in = "password" in payload and str(payload.get("password") or "").strip()
-            if not name_in and not pwd_in:
-                return jsonify({"error": "Provide a name and/or new password to save."}), 400
+            overrides_in = isinstance(payload.get("featureOverrides"), dict)
+            if not name_in and not pwd_in and not overrides_in:
+                return jsonify({"error": "Provide a name, new password, and/or permission changes to save."}), 400
             password_changed = pwd_in
             data_service.save_member(member_data, acting_user_id=user.get("id"))
             updated = data_service.get_member(member_id) or member_data
@@ -376,6 +377,30 @@ def register_members_routes(bp, kiosk):
                     target_user=uname,
                     signature=sig,
                 )
+            details = "Profile updated (self)"
+            try:
+                from desktop_api.desktop_helpers import member_permission_change_detail
+            except Exception:
+                member_permission_change_detail = None
+            if overrides_in and callable(globals().get("member_permission_change_detail")):
+                pass
+            # Prefer local helper if members_routes already imports permission detail helpers
+            try:
+                before_allow = ((before_member.get("featureOverrides") or {}).get("allow") or [])
+                after_allow = ((updated.get("featureOverrides") or {}).get("allow") or [])
+                before_set = set(str(x) for x in before_allow if x)
+                after_set = set(str(x) for x in after_allow if x)
+                granted = sorted(after_set - before_set)
+                revoked = sorted(before_set - after_set)
+                bits = []
+                if granted:
+                    bits.append("Permissions granted: " + ", ".join(granted))
+                if revoked:
+                    bits.append("Permissions revoked: " + ", ".join(revoked))
+                if bits:
+                    details = "Profile updated (self) | " + " | ".join(bits)
+            except Exception:
+                pass
             audit_event(
                 kiosk,
                 user,
@@ -384,7 +409,7 @@ def register_members_routes(bp, kiosk):
                 entity_type="member",
                 entity_id=member_id,
                 entity_name=uname,
-                details="Profile updated (self)",
+                details=details,
                 target_user=uname,
                 before=data_service.sanitize_member_for_client(before_member),
                 after=data_service.sanitize_member_for_client(updated) or updated,

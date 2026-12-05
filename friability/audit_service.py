@@ -44,6 +44,20 @@ def is_hidden_factory_actor(user: Optional[str], role: Optional[str]) -> bool:
     return _is_suppressed_actor(user, role)
 
 
+def _is_privileged_factory_session_text(details: Optional[str]) -> bool:
+    """True for anonymized factory session start/end/power rows that must never be stored."""
+    d = (details or "").strip().lower()
+    if not d:
+        return False
+    return (
+        "privileged factory session" in d
+        or "factory session started" in d
+        or "factory session ended" in d
+        or "unclean shutdown during factory session" in d
+    )
+
+
+
 def _resolve_db_dir(config) -> pathlib.Path:
     """Use explicit AUDIT_DB_DIR when provided; else sibling db/ next to storage."""
     raw = config.get("AUDIT_DB_DIR")
@@ -408,6 +422,8 @@ def log_structured_event(
     if not _audit_db_path:
         return
     if _is_suppressed_actor(user, role):
+        return
+    if _is_privileged_factory_session_text(details):
         return
     with _audit_lock:
         _write_structured_event(

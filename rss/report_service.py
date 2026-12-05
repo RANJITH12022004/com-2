@@ -39,6 +39,7 @@ def generate_report(
             "name": recipe.get("name") or recipe.get("productName"),
             "productName": recipe.get("productName"),
             "batchNumber": recipe.get("batchNumber"),
+            "arNumber": recipe.get("arNumber"),
             "unit": recipe.get("unit"),
             "shakerMode": recipe.get("shakerMode"),
             "amplitude": recipe.get("amplitude"),
@@ -433,6 +434,7 @@ def build_test_report_derived(
         "actualElapsedSeconds": td.get("actualElapsedSeconds") if td.get("actualElapsedSeconds") is not None else duration_sec,
         "completedEarly": td.get("completedEarly"),
         "batchNumber": td.get("batchNumber") or recipe.get("batchNumber"),
+        "arNumber": td.get("arNumber") or recipe.get("arNumber") or "",
         "productName": recipe.get("productName") or td.get("productName"),
     }
 
@@ -967,6 +969,9 @@ def build_sieve_shaker_shared_lines(
 
     product = recipe.get("productName") or td.get("productName") or "n/a"
     batch = recipe.get("batchNumber") or td.get("batchNumber") or "n/a"
+    ar_no = recipe.get("arNumber") or td.get("arNumber") or ""
+    if ar_no in (None, ""):
+        ar_no = "N/A"
     amplitude = _fmt_amp_display(recipe.get("amplitude") or td.get("amplitude"))
     shaker_mode = recipe.get("shakerMode") or td.get("shakerMode") or "n/a"
     weigh_method_raw = td.get("weighMethod") or recipe.get("weighMethod") or "n/a"
@@ -1074,6 +1079,7 @@ def build_sieve_shaker_shared_lines(
     lines += [
         L("Product Name", product),
         L("Batch No", batch),
+        L("AR No", ar_no),
         L("Start Date", start_date),
         L("Start Time", start_time),
         L("End Date", end_date),
@@ -1579,6 +1585,8 @@ def build_sieve_shaker_report_html(report: Dict[str, Any]) -> str:
 
     # ── Report fields ─────────────────────────────────────────────────────────
     batch        = esc(str(recipe.get("batchNumber") or td.get("batchNumber") or "--"))
+    ar_no_raw    = recipe.get("arNumber") or td.get("arNumber") or ""
+    ar_no        = esc(str(ar_no_raw if ar_no_raw not in (None, "") else "N/A"))
     product      = esc(str(recipe.get("productName") or td.get("productName") or "--"))
     created_at   = str(r.get("createdAt") or "")
     test_date, test_time = _split_iso_date_time(created_at)
@@ -1849,6 +1857,7 @@ td{{text-align:left;}}
 <h3>Test Information</h3>
 <table class="info-table">
 <tr><td class="lbl">Product Name:</td><td>{product}</td><td class="lbl">Batch No:</td><td>{batch}</td></tr>
+<tr><td class="lbl">AR No:</td><td>{ar_no}</td><td class="lbl"></td><td></td></tr>
 <tr><td class="lbl">Test Date:</td><td>{test_date}</td><td class="lbl">Test Time:</td><td>{test_time}</td></tr>
 <tr><td class="lbl">Start Date:</td><td>{start_date}</td><td class="lbl">Start Time:</td><td>{start_time}</td></tr>
 <tr><td class="lbl">End Date:</td><td>{end_date}</td><td class="lbl">End Time:</td><td>{end_time}</td></tr>

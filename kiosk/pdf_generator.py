@@ -18,10 +18,16 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from typing import Optional
 
 
 logger = logging.getLogger(__name__)
+
+# Serialize headless Chromium — concurrent audit/report PDF jobs on the Pi collide
+# with the kiosk display browser and fail intermittently (vice-versa export failures).
+_PDF_RENDER_LOCK = threading.RLock()
 
 
 def _find_chromium() -> Optional[str]:
@@ -42,7 +48,8 @@ def render_html_to_pdf(html: str, out_path: pathlib.Path, timeout_sec: float = 9
         confuse some Chromium codepaths even though argv is passed as a list.
       * FAT32/exFAT have stricter rename / sync semantics that can leave a 0-byte file
         when Chromium signals success.
-    The temp -> dest copy also makes the destination write atomic from the user's POV.
+    Retries under a process-wide lock — audit vs report exports otherwise fail
+    intermittently when headless Chromium races the kiosk display browser.
     """
     if not html or not isinstance(html, str):
         raise ValueError("render_html_to_pdf: html must be a non-empty string")
@@ -51,67 +58,88 @@ def render_html_to_pdf(html: str, out_path: pathlib.Path, timeout_sec: float = 9
     chrome = _find_chromium()
     if not chrome:
         raise RuntimeError("PDF engine unavailable")
+    html_bytes = len(html.encode("utf-8", errors="ignore"))
+    # Large audit trails need more virtual time / wall clock than short report pages.
+    vtime_ms = 8000
+    if html_bytes > 400_000:
+        vtime_ms = 45000
+    elif html_bytes > 120_000:
+        vtime_ms = 20000
+    effective_timeout = max(float(timeout_sec or 90.0), (vtime_ms / 1000.0) + 45.0)
     full_html = _wrap_html_for_a4(html)
-    tmp_dir = tempfile.mkdtemp(prefix="kiosk_pdf_")
-    tmp_html = pathlib.Path(tmp_dir) / "page.html"
-    tmp_pdf = pathlib.Path(tmp_dir) / "out.pdf"
-    try:
-        tmp_html.write_text(full_html, encoding="utf-8")
-        tail = [
-            "--disable-gpu",
-            "--no-sandbox",
-            "--disable-extensions",
-            "--disable-software-rasterizer",
-            "--allow-file-access-from-files",
-            "--disable-web-security",
-            "--no-pdf-header-footer",
-            "--page-size=A4",
-            "--virtual-time-budget=8000",
-            "--run-all-compositor-stages-before-draw",
-            "--hide-scrollbars",
-            "--print-to-pdf-no-header",
-            "--print-to-pdf=" + str(tmp_pdf.resolve()),
-            tmp_html.resolve().as_uri(),
-        ]
-        extra_env_args = os.environ.get("CHROMIUM_EXTRA_ARGS", "").strip()
-        extra = shlex.split(extra_env_args) if extra_env_args else []
-        chrome_env = os.environ.copy()
-        chrome_env.pop("DISPLAY", None)
-        # Suppress the harmless dbus-bus warnings that flood stderr on headless Pi runs.
-        chrome_env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        chrome_env.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
-        profile_dir = pathlib.Path(tmp_dir) / "profile"
-        profile_dir.mkdir(parents=True, exist_ok=True)
-        last_err: Optional[str] = None
-        for headless_flag in ("--headless=new", "--headless"):
-            args = [
-                chrome,
-                headless_flag,
-                "--user-data-dir=" + str(profile_dir),
-            ] + extra + tail
+    last_err: Optional[str] = None
+    with _PDF_RENDER_LOCK:
+        for attempt in range(1, 4):
+            tmp_dir = tempfile.mkdtemp(prefix="kiosk_pdf_")
+            tmp_html = pathlib.Path(tmp_dir) / "page.html"
+            tmp_pdf = pathlib.Path(tmp_dir) / "out.pdf"
             try:
-                proc = subprocess.run(
-                    args,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_sec,
-                    check=False,
-                    env=chrome_env,
-                )
-                if proc.returncode == 0 and tmp_pdf.exists() and tmp_pdf.stat().st_size > 0 and _looks_like_pdf(tmp_pdf):
-                    # Atomic copy to destination (move where possible).
-                    _copy_to_destination(tmp_pdf, out_path)
-                    logger.info("[PDF] Wrote %s (%d bytes)", out_path, out_path.stat().st_size)
-                    return
-                last_err = "chromium rc={} (stderr suppressed)".format(proc.returncode)
-            except (subprocess.TimeoutExpired, OSError) as e:
-                last_err = "chromium subprocess failure: {}".format(e)
-        raise RuntimeError("PDF engine failed: {}".format(last_err or "unknown"))
-    finally:
-        try:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        except OSError:
-            pass
+                tmp_html.write_text(full_html, encoding="utf-8")
+                tail = [
+                    "--disable-gpu",
+                    "--no-sandbox",
+                    "--disable-extensions",
+                    "--disable-software-rasterizer",
+                    "--allow-file-access-from-files",
+                    "--disable-web-security",
+                    "--no-pdf-header-footer",
+                    "--page-size=A4",
+                    "--virtual-time-budget={}".format(vtime_ms),
+                    "--run-all-compositor-stages-before-draw",
+                    "--hide-scrollbars",
+                    "--print-to-pdf-no-header",
+                    "--print-to-pdf=" + str(tmp_pdf.resolve()),
+                    tmp_html.resolve().as_uri(),
+                ]
+                extra_env_args = os.environ.get("CHROMIUM_EXTRA_ARGS", "").strip()
+                extra = shlex.split(extra_env_args) if extra_env_args else []
+                chrome_env = os.environ.copy()
+                chrome_env.pop("DISPLAY", None)
+                # Suppress the harmless dbus-bus warnings that flood stderr on headless Pi runs.
+                chrome_env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+                chrome_env.pop("DBUS_SYSTEM_BUS_ADDRESS", None)
+                profile_dir = pathlib.Path(tmp_dir) / "profile"
+                profile_dir.mkdir(parents=True, exist_ok=True)
+                for headless_flag in ("--headless=new", "--headless"):
+                    args = [
+                        chrome,
+                        headless_flag,
+                        "--user-data-dir=" + str(profile_dir),
+                    ] + extra + tail
+                    try:
+                        if tmp_pdf.exists():
+                            try:
+                                tmp_pdf.unlink()
+                            except OSError:
+                                pass
+                        proc = subprocess.run(
+                            args,
+                            capture_output=True,
+                            text=True,
+                            timeout=effective_timeout,
+                            check=False,
+                            env=chrome_env,
+                        )
+                        if proc.returncode == 0 and tmp_pdf.exists() and tmp_pdf.stat().st_size > 0 and _looks_like_pdf(tmp_pdf):
+                            _copy_to_destination(tmp_pdf, out_path)
+                            logger.info(
+                                "[PDF] Wrote %s (%d bytes) attempt=%s vtime=%s",
+                                out_path,
+                                out_path.stat().st_size,
+                                attempt,
+                                vtime_ms,
+                            )
+                            return
+                        last_err = "chromium rc={} (stderr suppressed)".format(proc.returncode)
+                    except (subprocess.TimeoutExpired, OSError) as e:
+                        last_err = "chromium subprocess failure: {}".format(e)
+            finally:
+                try:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+                except OSError:
+                    pass
+            time.sleep(0.4 * attempt)
+    raise RuntimeError("PDF engine failed: {}".format(last_err or "unknown"))
 
 
 def merge_pdfs(paths, out_path: pathlib.Path) -> None:
@@ -210,25 +238,83 @@ def _looks_like_pdf(path: pathlib.Path) -> bool:
 
 
 def _copy_to_destination(src: pathlib.Path, dest: pathlib.Path) -> None:
-    """Copy src->dest robustly. Tries shutil.copyfile then a chunked fallback for
-    FAT32 / network mounts that occasionally trip over sendfile."""
+    """Copy src->dest robustly for FAT32/exFAT USB mounts.
+
+    Writes to a sibling ``.part`` file, fsyncs, verifies size, then renames into
+    place. Direct ``shutil.copyfile`` to the final name can succeed on VFAT while
+    leaving a truncated/0-byte file — that caused intermittent per-report export
+    failures on the same stick and false "exported" audits.
+    """
+    src = pathlib.Path(src)
+    dest = pathlib.Path(dest)
+    if not src.is_file() or src.stat().st_size <= 0:
+        raise OSError("Source PDF missing or empty: {}".format(src))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
     try:
-        shutil.copyfile(str(src), str(dest))
-        return
-    except (OSError, shutil.SameFileError):
-        pass
-    # Manual chunked copy (FAT32 / odd filesystems).
-    with open(src, "rb") as fin, open(dest, "wb") as fout:
-        while True:
-            chunk = fin.read(1024 * 1024)
-            if not chunk:
-                break
-            fout.write(chunk)
-        try:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        with open(src, "rb") as fin, open(tmp, "wb") as fout:
+            while True:
+                chunk = fin.read(1024 * 1024)
+                if not chunk:
+                    break
+                fout.write(chunk)
             fout.flush()
-            os.fsync(fout.fileno())
+            try:
+                os.fsync(fout.fileno())
+            except OSError:
+                pass
+        src_size = src.stat().st_size
+        tmp_size = tmp.stat().st_size if tmp.exists() else 0
+        if tmp_size != src_size or tmp_size <= 0:
+            raise OSError(
+                "USB copy incomplete for {} (wrote {} of {} bytes)".format(dest.name, tmp_size, src_size)
+            )
+        try:
+            os.replace(str(tmp), str(dest))
+        except OSError:
+            # Some VFAT mounts reject rename of *.part — fall back to direct write.
+            logger.warning("[PDF] rename %s -> %s failed; falling back to direct write", tmp, dest)
+            with open(src, "rb") as fin, open(dest, "wb") as fout:
+                while True:
+                    chunk = fin.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    fout.write(chunk)
+                fout.flush()
+                try:
+                    os.fsync(fout.fileno())
+                except OSError:
+                    pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        # Best-effort directory fsync so the rename itself is durable on VFAT.
+        try:
+            dir_fd = os.open(str(dest.parent), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         except OSError:
             pass
+        final_size = dest.stat().st_size if dest.exists() else 0
+        if final_size != src_size:
+            raise OSError(
+                "USB copy verify failed for {} (final {} of {} bytes)".format(dest.name, final_size, src_size)
+            )
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def _wrap_html_for_a4(html: str) -> str:

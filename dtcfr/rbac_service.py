@@ -5,7 +5,7 @@ Used by data_service normalization and app.py route guards.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
 
 PERMISSIONS_VERSION = 2
 
@@ -93,6 +93,44 @@ INTERNAL_PERMISSION_IMPLICATIONS: Dict[str, Set[str]] = {
 }
 
 FEATURE_CATALOG_KEYS = sorted(set(PERMISSION_CARD_KEYS + LEGACY_INTERNAL_KEYS))
+
+PERMISSION_CARD_LABELS: Dict[str, str] = {
+    "perm_test_access": "Test access",
+    "perm_test_report_approve": "Test report approval",
+    "perm_recipe_manage": "Manage recipes",
+    "perm_recipe_approve": "Recipe approval",
+    "perm_profile_admin": "Profile management",
+    "perm_validation_test": "Validation test access",
+    "perm_validation_report_approve": "Validation report approval",
+    "perm_calibration": "Calibration access",
+    "perm_calibration_report_approve": "Calibration report approval",
+    "perm_datetime": "Edit date and time",
+    "perm_reports_view": "View and print reports",
+    "perm_audit_view": "View audit trails only",
+    "perm_export_usb": "Export reports and audit (USB)",
+    "perm_export_approve": "Export approval",
+}
+
+
+def permission_allow_cards(member: Optional[Dict[str, Any]]) -> List[str]:
+    """Normalized permission card keys granted to a member."""
+    if not isinstance(member, dict):
+        return []
+    raw = member.get("featureOverrides") or {}
+    allow_in = raw.get("allow") if isinstance(raw.get("allow"), list) else []
+    cards = sorted(
+        {
+            str(x).strip()
+            for x in allow_in
+            if str(x or "").strip() in PERM_CARD_EXPAND
+        }
+    )
+    return cards
+
+
+def _permission_card_labels(card_keys: List[str]) -> List[str]:
+    return [PERMISSION_CARD_LABELS.get(k, k) for k in card_keys]
+
 
 # --- Soft role caps only (Hardness-Cfr). Cards grant access; role must not revoke. ---
 

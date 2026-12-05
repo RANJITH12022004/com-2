@@ -1,3 +1,4 @@
+/* _retryExportAfterVerifyFailedMarker */
 // Tablet Disintegration Tester (DT-CFR) - navigation + API
 document.addEventListener('wheel', function (e) { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 document.addEventListener('keydown', function (e) {
@@ -539,29 +540,69 @@ function updateProfileFromCurrentUser(user) {
     if (!user) return;
     var name = user.name || user.username || '';
     var role = user.role || '';
+    var username = user.username || '';
     var nameEl = document.getElementById('profile-name-display');
-    if (nameEl) {
-        nameEl.textContent = name || '---';
-    }
+    if (nameEl) nameEl.textContent = name || '---';
+    var userIdEl = document.getElementById('profile-username-display');
+    if (userIdEl) userIdEl.textContent = username || '---';
     var roleEl = document.getElementById('profile-role-display');
     if (roleEl) {
-        roleEl.textContent = displayRoleLabel(role);
+        roleEl.textContent = (typeof displayRoleLabel === 'function')
+            ? displayRoleLabel(role)
+            : (role || '---');
     }
-    // Full Name + User ID are identity fields — never editable for any role.
-    function lockProfileIdentityField(el, value) {
-        if (!el) return;
-        el.value = value || '';
-        el.readOnly = true;
-        el.disabled = true;
-        el.tabIndex = -1;
-        el.setAttribute('aria-readonly', 'true');
-        el.classList.add('input-readonly', 'profile-identity-field');
-        el.removeAttribute('onfocus');
-        el.blur();
+    // Legacy form fields (if present in older markup)
+    var fullNameInput = document.getElementById('profile-fullname');
+    if (fullNameInput) fullNameInput.value = name || '';
+    var userIdInput = document.getElementById('profile-userid');
+    if (userIdInput) userIdInput.value = username || '';
+    var changeBtn = document.getElementById('btn-profile-change-password');
+    if (changeBtn) {
+        var memberId = user.id;
+        var roleLc = String(role || '').toLowerCase();
+        var uname = String(username || '').trim().toUpperCase();
+        var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+            || roleLc === 'factory'
+            || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(roleLc, user));
+        changeBtn.style.display = isFactory ? 'none' : '';
+        changeBtn.disabled = !!isFactory;
     }
-    lockProfileIdentityField(document.getElementById('profile-fullname'), name);
-    lockProfileIdentityField(document.getElementById('profile-userid'), user.username || '');
 }
+function openProfilePasswordChange() {
+    var user = (typeof window.currentUser !== 'undefined' && window.currentUser)
+        ? window.currentUser
+        : ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+    if (!user) {
+        if (typeof showAppModal === 'function') showAppModal('No user logged in.', 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat('No user logged in.', 'User Profile');
+        return;
+    }
+    var memberId = user.id;
+    var role = String(user.role || '').toLowerCase();
+    var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+        || role === 'factory'
+        || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(role, user));
+    if (isFactory) {
+        var msg = 'Factory password cannot be changed from Profile.';
+        if (typeof showAppModal === 'function') showAppModal(msg, 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat(msg, 'User Profile');
+        return;
+    }
+    if (typeof showProfilePasswordChangeScreen === 'function') {
+        showProfilePasswordChangeScreen(user.username || user.name || '');
+        return;
+    }
+    if (typeof openProfilePasswordReset === 'function' && openProfilePasswordReset !== openProfilePasswordChange) {
+        openProfilePasswordReset();
+        return;
+    }
+    if (typeof openProfilePasswordResetPage === 'function' && openProfilePasswordResetPage !== openProfilePasswordChange) {
+        openProfilePasswordResetPage();
+        return;
+    }
+}
+
+
 
 function apiRequest(path, options) {
     options = options || {};
@@ -1084,15 +1125,13 @@ function isCurrentUserReportOperator(preview) {
 }
 
 
-var REPORT_APPROVAL_DEFER_SS_KEY = 'kioskReportApprovalDeferredIds';
+var REPORT_APPROVAL_DEFER_SS_KEY = 'dtcfr_deferred_report_approvals';
 
 function loadDeferredReportApprovalIds() {
     try {
         var raw = sessionStorage.getItem(REPORT_APPROVAL_DEFER_SS_KEY);
-        if (!raw) return [];
-        var arr = JSON.parse(raw);
-        if (!Array.isArray(arr)) return [];
-        return arr.map(function (id) { return String(id); });
+        var arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr.map(String) : [];
     } catch (e) {
         return [];
     }
@@ -1129,48 +1168,18 @@ function clearReportApprovalDeferred(reportId) {
     }));
 }
 
-function clearAllDeferredReportApprovals() {
-    try {
-        sessionStorage.removeItem(REPORT_APPROVAL_DEFER_SS_KEY);
-    } catch (e) { /* ignore */ }
-}
-
-function deferReportApprovalLater() {
-    var preview = window._lastReportPreview || {};
-    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : preview.id;
-    if (rid == null || !isReportPendingApproval(preview)) return;
-    if (typeof isReportPreviewNavigationLocked === 'function' && !isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
-    markReportApprovalDeferred(rid);
-    if (typeof clearReportApprovalGate === 'function') clearReportApprovalGate();
-    if (typeof stopReportApprovalPoll === 'function') stopReportApprovalPoll();
-    if (typeof logAuditEvent === 'function') {
-        logAuditEvent(
-            'Report approval deferred',
-            'User chose Approve later | report id ' + rid,
-            { entityType: 'report', entityId: rid }
-        );
-    }
-    preview.approvalDeferred = true;
-    window._lastReportPreview = preview;
-    if (typeof applyReportPreviewLockUi === 'function') applyReportPreviewLockUi(preview);
-    if (typeof clearTestRunCheckpoint === 'function') clearTestRunCheckpoint();
-    if (typeof clearHardnessTestRunCheckpoint === 'function') clearHardnessTestRunCheckpoint();
-    if (typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
-        apiRequest(API_BASE + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
-            .then(function (data) {
-                if (data && data.preview) window._lastReportPreview = data.preview;
-            })
-            .catch(function () { /* local defer still applied */ });
-    }
-    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
-    if (typeof _suppressTestRunNavGuardOnce !== 'undefined') _suppressTestRunNavGuardOnce = true;
-    if (typeof goToPage === 'function') goToPage('reports');
-}
-
 function isReportPreviewNavigationLocked(preview) {
+    // Hard lock only while a post-test approval gate is active.
+    // Opening a pending report from Unapproved Reports must not trap the next user.
+    if (!hasActiveReportApprovalGate()) return false;
     var p = preview || window._lastReportPreview || {};
     if (!reportTypeRequiresApprovalGate(p.type)) return false;
-    return isReportPendingApproval(p);
+    if (!isReportPendingApproval(p)) return false;
+    var rid = currentReportId != null ? currentReportId : (p.id != null ? p.id : null);
+    var gateId = window._reportApprovalGate && window._reportApprovalGate.reportId;
+    if (rid != null && gateId != null && Number(rid) !== Number(gateId)) return false;
+    if (isReportApprovalDeferred(rid, p)) return false;
+    return true;
 }
 
 /** @deprecated Use isReportPreviewNavigationLocked for navigation; kept for compatibility. */
@@ -1186,7 +1195,7 @@ function guardReportPreviewNavigation(targetPage) {
     if (!isReportPreviewNavigationLocked(window._lastReportPreview)) return false;
     if (targetPage === 'report-preview') return false;
     showAppModal(
-        'This report is awaiting approval. Complete Pass/Fail and sign on this screen. If power is interrupted while awaiting approval, the system auto-approves with remarks “power interruption”.',
+        'This report is awaiting approval. Complete Pass/Fail and sign on this screen, or tap Approve later to leave it in Unapproved Reports for later approval.',
         'Report'
     );
     var active = document.querySelector('.page.active');
@@ -1218,6 +1227,10 @@ function clearReportApprovalGate() {
 
 function setReportApprovalGateFromPreview(preview, reportId) {
     if (!isReportPendingApproval(preview)) {
+        clearReportApprovalGate();
+        return;
+    }
+    if (isReportApprovalDeferred(reportId, preview)) {
         clearReportApprovalGate();
         return;
     }
@@ -1472,6 +1485,10 @@ function updateReportApprovePanelForPreview(preview) {
         else if (reportTypeNorm === 'calibration') titleEl.textContent = 'Calibration report approval';
         else titleEl.textContent = 'Test report approval';
     }
+    var bannerEl = document.getElementById('report-pending-lock-banner');
+    if (bannerEl) {
+        bannerEl.innerHTML = '<strong>Awaiting approval.</strong> Complete Pass/Fail and sign below, or tap <strong>Approve later</strong> to leave it under Unapproved Reports. Print and USB export stay disabled until approval.';
+    }
     apprPanel.style.display = pending ? 'block' : 'none';
     if (!pending) clearReportApproveVerifyError();
     setReportApprovePanelInteractionState(preview);
@@ -1505,6 +1522,52 @@ function scrollReportPendingBannerIntoView() {
     }
 }
 
+
+function deferReportApprovalLater() {
+    var preview = window._lastReportPreview || {};
+    var rid = currentReportId != null ? currentReportId : preview.id;
+    if (rid == null || !isReportPendingApproval(preview)) return;
+    if (!isReportPreviewNavigationLocked(preview) && !hasActiveReportApprovalGate()) return;
+    markReportApprovalDeferred(rid);
+    clearReportApprovalGate();
+    stopReportApprovalPoll();
+    if (typeof logAuditEvent === 'function') {
+        logAuditEvent(
+            'Report approval deferred',
+            'User chose Approve later | report id ' + rid +
+                ((preview.beaker != null || preview.basket != null)
+                    ? (' | beaker ' + (preview.beaker != null ? preview.beaker : preview.basket))
+                    : ''),
+            { entityType: 'report', entityId: rid }
+        );
+    }
+    preview.approvalDeferred = true;
+    window._lastReportPreview = preview;
+    applyReportPreviewLockUi(preview);
+    if (typeof clearTestRunCheckpoint === 'function') clearTestRunCheckpoint();
+    if (typeof _trClearTestRunCheckpoint === 'function') _trClearTestRunCheckpoint();
+    apiRequest(API_BASE + '/api/data/reports/' + rid + '/defer-approval', { method: 'POST', body: {} })
+        .then(function (data) {
+            if (data && data.preview) {
+                window._lastReportPreview = data.preview;
+            }
+        })
+        .catch(function () { /* local defer still applied */ });
+
+    // Dual-beaker: open the next pending report for approval if one is queued.
+    function tryOpenNext() {
+        if (typeof dtOpenNextPendingReport !== 'function') return false;
+        try { return !!dtOpenNextPendingReport(); } catch (e) { return false; }
+    }
+    if (typeof dtHasPendingReports === 'function' && dtHasPendingReports() && tryOpenNext()) {
+        showAppModal('Report left in Unapproved Reports. Opening the next report for approval.', 'Report');
+        return;
+    }
+    currentReportFilter = 'unapproved';
+    _suppressTestRunNavGuardOnce = true;
+    goToPage('reports');
+}
+
 function applyReportPreviewLockUi(preview) {
     preview = preview || window._lastReportPreview;
     var locked = isReportPreviewNavigationLocked(preview);
@@ -1517,6 +1580,7 @@ function applyReportPreviewLockUi(preview) {
         deferBtn.style.display = locked ? '' : 'none';
         deferBtn.style.pointerEvents = locked ? 'auto' : '';
         deferBtn.style.cursor = locked ? 'pointer' : '';
+        deferBtn.style.opacity = locked ? '1' : '';
     }
     var closeBtn = document.querySelector('#report-preview-actions .btn-close');
     if (closeBtn) closeBtn.style.display = locked ? 'none' : '';
@@ -1630,7 +1694,6 @@ function finishTestRunReportSaved(reportId) {
         }
     } else {
         goToPage('reports');
-        if (typeof loadReports === 'function') loadReports();
     }
 }
 
@@ -2160,35 +2223,33 @@ function updateSettingsVisibility() {
     var role = typeof getCurrentRole === 'function' ? getCurrentRole() : '';
     var rl = String(role || '').toLowerCase();
     function showIf(sel, featureKey) {
-    showIf('.settings-user-groups', 'user-manage');
-        var el = document.querySelector(sel);
-        if (!el) return;
-        var ok = u && typeof canAccess === 'function' ? canAccess(u, featureKey) : false;
-        el.style.display = ok ? '' : 'none';
+        document.querySelectorAll(sel).forEach(function (el) {
+            var ok = u && typeof canAccess === 'function' ? canAccess(u, featureKey) : false;
+            el.style.display = ok ? '' : 'none';
+        });
     }
+    showIf('.settings-user-groups', 'user-manage');
     showIf('.settings-datetime', 'edit-datetime');
     showIf('.settings-recipes', 'recipe-list');
     showIf('.settings-beakers', 'add-beakers');
     showIf('.settings-baskets', 'add-baskets');
     showIf('.settings-heater', 'heater-control');
-    var disableCard = document.querySelector('.settings-disable');
-    if (disableCard) {
+    document.querySelectorAll('.settings-disable').forEach(function (disableCard) {
         var show =
             (u && typeof canAccess === 'function' && canAccess(u, 'disable-recipes')) ||
             rl === 'factory';
         disableCard.style.display = show ? '' : 'none';
-    }
+    });
     showIf('.settings-validation', 'validation-test');
-    var factoryCard = document.querySelector('.settings-factory');
-    if (factoryCard) {
+    document.querySelectorAll('.settings-factory').forEach(function (factoryCard) {
         factoryCard.style.display = rl === 'factory' ? '' : 'none';
-    }
-    var resetCard = document.querySelector('.settings-reset');
-    if (resetCard) {
+    });
+    document.querySelectorAll('.settings-reset').forEach(function (resetCard) {
         resetCard.style.display = rl === 'factory' ? '' : 'none';
-    }
-    var ipCard = document.querySelector('.settings-ip-configure');
-    if (ipCard) ipCard.style.display = '';
+    });
+    document.querySelectorAll('.settings-ip-configure').forEach(function (ipCard) {
+        ipCard.style.display = '';
+    });
 }
 
 /** Hide sidebar / home tiles the current user cannot access (RBAC). */
@@ -2805,10 +2866,6 @@ function _restoreSidebarAndHeaderAfterExpiredReset() {
 }
 
 function submitPasswordResetFromLoginPage() {
-    if (window._passwordResetScreenMode === 'admin-unlock') {
-        submitAdminUnlockPasswordReset();
-        return;
-    }
     if (window._passwordResetScreenMode === 'mandatory') {
         submitMandatoryPasswordReset();
     } else if (window._passwordResetScreenMode === 'profile') {
@@ -3451,6 +3508,11 @@ function _biometricEnrollCaptureStep(username, step, opts) {
     opts = opts || {};
     var body = { username: username, step: step };
     if (opts.draftEnroll) body.draftEnroll = true;
+    // Enable-account flow: member is still disabled until enroll/skip commits.
+    if (opts.enableFlow || opts.enablePending) {
+        body.enableFlow = true;
+        body.enablePending = true;
+    }
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
         body: body
@@ -3466,14 +3528,25 @@ function enrollMemberBiometric() {
     }
     var username = _getBiometricEnrollUsername();
     if (!username) {
+        var draftU = (typeof window !== 'undefined' && window._pendingNewMemberDraft) ? window._pendingNewMemberDraft : null;
+        if (!draftU && typeof _pendingNewMemberDraft !== 'undefined') draftU = _pendingNewMemberDraft;
+        if (!draftU && window._pendingEnableMemberDraft) draftU = window._pendingEnableMemberDraft;
+        if (draftU && draftU.username) username = String(draftU.username).trim();
+    }
+    if (!username) {
         showAppModal('No member selected for fingerprint enrollment. Save the member first.', 'Register Fingerprint');
         return;
     }
     _biometricEnrollUsername = username;
     _biometricEnrollCancelled = false;
+    var returnPage = window._biometricEnrollReturnPage || 'user-profile';
+    var successTitle = window._biometricEnrollSuccessTitle || 'Register Fingerprint';
+    var successMsg = window._biometricEnrollSuccessMessage || 'Fingerprint enrolled successfully.';
 
     var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
     var useDraftEnroll = hasCreateDraft;
+    var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
+    var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     var ensureMember = Promise.resolve(null);
 
     showBiometricEnrollUi({
@@ -3486,7 +3559,7 @@ function enrollMemberBiometric() {
         scanning: true
     });
 
-    _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll }).then(function (data) {
+    _biometricEnrollCaptureStep(username, 1, captureOpts).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data || !data.ok) {
             hideBiometricProgressOverlay();
@@ -3514,7 +3587,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 2, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data) return;
@@ -3534,7 +3607,7 @@ function enrollMemberBiometric() {
         });
         return _delayMs(400).then(function () { return data; });
     }).then(function (data) {
-        if (_biometricEnrollCancelled || !data || !data.ok) return;
+        if (_biometricEnrollCancelled || !data || !data.ok) return null;
         showBiometricEnrollUi({
             enrollMode: true,
             title: 'Fingerprint registered',
@@ -3548,27 +3621,29 @@ function enrollMemberBiometric() {
             el.classList.add('done');
             el.classList.remove('active');
         });
-        return _delayMs(900);
-    }).then(function () {
-        if (_biometricEnrollCancelled) return;
-        var enableDraftEnroll = window._pendingEnableMemberDraft || null;
-        var enableIdEnroll = enableDraftEnroll && enableDraftEnroll.memberId != null ? enableDraftEnroll.memberId : null;
-        var enableUserEnroll = enableDraftEnroll ? String(enableDraftEnroll.username || '').trim() : '';
-        var commitP = Promise.resolve(null);
-        if (enableIdEnroll != null && typeof commitPendingEnableMemberDraft === 'function') {
-            commitP = commitPendingEnableMemberDraft();
-        }
+        return _delayMs(900).then(function () { return data; });
+    }).then(function (data) {
+        if (_biometricEnrollCancelled) return null;
+        if (!data || !data.ok) return null;
+        var bioMeta = { templateId: data.templateId, pendingLink: !!data.pendingLink };
+        // Persist create/edit only after successful enroll.
+        var commitP = (typeof commitAllPendingMemberDrafts === 'function')
+            ? commitAllPendingMemberDrafts(bioMeta)
+            : Promise.resolve(null);
         return commitP.then(function () {
+            if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
+                return commitPendingEnableMemberDraft();
+            }
+            return null;
+        }).then(function () {
             hideBiometricProgressOverlay();
             _addMemberLastSavedId = null;
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
-                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
-                return;
-            }
-            showAppModal('Fingerprint enrolled successfully.', 'Register Fingerprint');
-            goToPage(window._biometricEnrollReturnPage || 'user-profile');
             window._biometricEnrollReturnPage = null;
+            window._biometricEnrollSuccessTitle = null;
+            window._biometricEnrollSuccessMessage = null;
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            showAppModal(successMsg, successTitle);
+            goToPage(returnPage);
         });
     }).catch(function (err) {
         if (_biometricEnrollCancelled) return;
@@ -4065,14 +4140,35 @@ function showReportExportRetentionModal(reportsScheduled) {
     });
 }
 
-function _confirmReportExportAfterUsb(evt, titleText) {
+function _confirmReportExportAfterUsb(evt, titleText, retryReportIds) {
     var exportId = evt && evt.export_id ? evt.export_id : '';
+    var retryIds = Array.isArray(retryReportIds) ? retryReportIds.slice() : (window._pendingExportRetryIds || null);
     showReportExportVerifyModal().then(function (verified) {
         if (!verified) {
-            showAppModal(
-                'Export not verified. Check the USB pendrive and use Export Reports again when ready.\n\nNo data will be erased until you confirm a successful export.',
-                titleText
-            );
+            var failBody = { export_id: exportId, verified: false };
+            showLoadingOverlay(titleText || 'Export Reports', 'Recording failed export...', { cancellable: false });
+            apiRequest(API_BASE + '/api/reports/export/confirm', {
+                method: 'POST',
+                body: failBody
+            }).catch(function () { return null; }).then(function () {
+                hideLoadingOverlay();
+                if (retryIds && retryIds.length) {
+                    showAppModal(
+                        'Export failed. Exporting again...',
+                        titleText || 'Export Reports',
+                        function () {
+                            if (typeof _exportReportsWithFlow === 'function') {
+                                _exportReportsWithFlow(retryIds, { title: titleText || 'Export Reports' });
+                            }
+                        }
+                    );
+                } else {
+                    showAppModal(
+                        'Export failed. Check the USB pendrive and use Export Reports again when ready.\n\nNo data will be erased until you confirm a successful export.',
+                        titleText || 'Export Reports'
+                    );
+                }
+            });
             return;
         }
         if (!exportId) {
@@ -4124,6 +4220,7 @@ function _ensureExportApprovalToken() {
 
 function _exportReportsWithFlow(reportIds, opts) {
     var ids = (reportIds || []).map(function (x) { return parseInt(x, 10); }).filter(function (x) { return !isNaN(x) && x > 0; });
+    window._pendingExportRetryIds = ids.slice();
     if (!ids.length) {
         showAppModal('No reports selected to export.', 'Export');
         return Promise.resolve(null);
@@ -4274,7 +4371,7 @@ function _handleExportEvent(evt, titleText) {
         setTimeout(function () {
             hideLoadingOverlay();
             if (evt.ok && evt.export_id) {
-                _confirmReportExportAfterUsb(evt, titleText);
+                _confirmReportExportAfterUsb(evt, titleText, window._pendingExportRetryIds || null);
             } else if (evt.ok) {
                 showAppModal(_summariseExportResult(evt), titleText);
             } else {
@@ -4664,10 +4761,39 @@ function logTestReportSavedAudit(reportId, payload) {
 }
 
 function _reportTypeFilter(filterType) {
-    if (filterType === 'test' || filterType === 'validation' || filterType === 'calibration') {
+    if (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved') {
         return filterType;
     }
     return 'all';
+}
+
+function formatReportListName(r, i, filterType) {
+    var name = r && r.name;
+    if (!name && r && r.type === 'validation') {
+        name = 'Validation - ' + (r.validationSubtype === 'load' ? 'USP 2' : 'USP 1');
+    }
+    if (!name && r && r.type === 'calibration') {
+        name = r.name || 'Calibration Report';
+    }
+    if (!name) name = (r && r.recipe && r.recipe.productName) || ('Report ' + ((r && r.id) || (i + 1)));
+    var beaker = null;
+    if (r) {
+        if (r.beaker != null && r.beaker !== '') beaker = r.beaker;
+        else if (r.basket != null && r.basket !== '') beaker = r.basket;
+        else if (r.testData && r.testData.beaker != null && r.testData.beaker !== '') beaker = r.testData.beaker;
+        else if (r.testData && r.testData.basket != null && r.testData.basket !== '') beaker = r.testData.basket;
+    }
+    if (beaker != null && String(beaker).trim() !== '') {
+        var bnum = String(beaker).trim();
+        var prefix = 'Beaker ' + bnum + ' - ';
+        if (String(name).indexOf(prefix) !== 0 && !/^Beaker\s*\d+/i.test(String(name))) {
+            name = prefix + name;
+        }
+    }
+    if (filterType === 'unapproved') {
+        name = name + ' (awaiting approval)';
+    }
+    return name;
 }
 
 function exportFromSelection(type) {
@@ -4675,24 +4801,22 @@ function exportFromSelection(type) {
         exportAuditTrails();
         return;
     }
-    var exportFilter = _reportTypeFilter(
-        (currentReportFilter === 'test' || currentReportFilter === 'validation' || currentReportFilter === 'calibration')
-            ? currentReportFilter
-            : 'all'
-    );
+    // Reports card = every approved/aborted report (test + validation + calibration).
+    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'all';
+    var exportFilter = 'all';
     showLoadingOverlay('Export Reports', 'Loading report list...', { cancellable: false });
     apiRequest(API_BASE + '/api/data/reports?filter=' + encodeURIComponent(exportFilter)).then(function (data) {
         var list = (data && data.reports) ? data.reports : [];
         var ids = list.map(function (r) { return r && r.id ? parseInt(r.id, 10) : null; }).filter(function (x) { return x; });
         hideLoadingOverlay();
         if (!ids.length) {
-            showAppModal('No reports available for export in the selected filter.', 'Export Reports');
+            showAppModal('No reports available for export.', 'Export Reports');
             return;
         }
-        showConfirmModal('Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') + ' to USB (filter: ' + exportFilter + ')?', 'Export Reports')
+        showConfirmModal('Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') + ' to USB (all report types)?', 'Export Reports')
             .then(function (ok) {
                 if (!ok) return;
-                _exportReportsWithFlow(ids, { title: 'Export Reports (' + exportFilter + ')' });
+                _exportReportsWithFlow(ids, { title: 'Export Reports' });
             });
     }).catch(function (err) {
         hideLoadingOverlay();
@@ -5592,125 +5716,6 @@ function renderMembersView() {
     renderTable('disabled-members-table-body', 'disabled-members-empty-state', disabled, { style: 'disabled' });
 }
 
-
-function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
-    opts = opts || {};
-    window._adminUnlockMemberId = memberId;
-    window._passwordResetScreenMode = 'admin-unlock';
-    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
-    window._adminTempPasswordContext = opts.context || 'unlock';
-    window._mandatoryPasswordResetPending = false;
-    var titleEl = document.getElementById('password-reset-page-title');
-    var subEl = document.getElementById('password-reset-page-subtitle');
-    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    var cancelBtn = document.getElementById('password-reset-cancel-btn');
-    if (titleEl) titleEl.textContent = 'Set Temporary Password';
-    if (subEl) {
-        subEl.textContent = (opts.context === 'enable')
-            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
-            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
-    }
-    if (oldWrap) oldWrap.style.display = 'none';
-    if (cancelBtn) {
-        cancelBtn.style.display = '';
-        cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
-    }
-    if (typeof goToPage === 'function') goToPage('password-expired-reset');
-    setTimeout(function () {
-        var userEl = document.getElementById('expired-reset-username');
-        var oldEl = document.getElementById('expired-reset-old-password');
-        var newEl = document.getElementById('expired-reset-new-password');
-        var confEl = document.getElementById('expired-reset-confirm-password');
-        if (userEl) userEl.value = username || '';
-        if (oldEl) oldEl.value = '';
-        if (newEl) newEl.value = '';
-        if (confEl) confEl.value = '';
-        if (newEl && typeof newEl.focus === 'function') newEl.focus();
-    }, 60);
-}
-
-function cancelAdminUnlockPasswordReset() {
-    var mid = window._adminUnlockMemberId;
-    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
-    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (oldWrap) oldWrap.style.display = '';
-    var cancelBtn = document.getElementById('password-reset-cancel-btn');
-    if (cancelBtn) cancelBtn.style.display = 'none';
-    window._passwordResetScreenMode = '';
-    window._adminUnlockMemberId = null;
-    window._adminTempPasswordRestoreStatus = null;
-    window._adminTempPasswordContext = null;
-    // Restore prior status if admin cancels without setting a temporary password.
-    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
-        apiRequest(API_BASE + '/api/data/members/' + mid, {
-            method: 'PUT',
-            body: { id: mid, status: restoreStatus }
-        }).catch(function () { /* best effort */ }).then(function () {
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        });
-    } else if (typeof loadMembersAndRender === 'function') {
-        loadMembersAndRender();
-    }
-    if (typeof goToPage === 'function') goToPage('manage-members');
-}
-
-function submitAdminUnlockPasswordReset() {
-    var newEl = document.getElementById('expired-reset-new-password');
-    var confEl = document.getElementById('expired-reset-confirm-password');
-    var newPassword = newEl ? String(newEl.value || '') : '';
-    var confirmPassword = confEl ? String(confEl.value || '') : '';
-    var memberId = window._adminUnlockMemberId;
-    var show = (typeof showAppModal === 'function') ? showAppModal : alert;
-    if (!memberId) {
-        show('No unlocked member selected.', 'Set Temporary Password');
-        return;
-    }
-    if (!newPassword || !confirmPassword) {
-        show('Please fill all fields.', 'Set Temporary Password');
-        return;
-    }
-    if (newPassword !== confirmPassword) {
-        show('New Password and Confirm Password do not match.', 'Set Temporary Password');
-        return;
-    }
-    if (typeof getStrongPasswordError === 'function') {
-        var passwordError = getStrongPasswordError(newPassword);
-        if (passwordError) {
-            show(passwordError, 'Set Temporary Password');
-            return;
-        }
-    }
-    var headers = { 'Content-Type': 'application/json' };
-    if (window.currentUser && window.currentUser.role) headers['X-User-Role'] = window.currentUser.role;
-    if (window.currentUser && window.currentUser.name) headers['X-User-Name'] = window.currentUser.name;
-    if (window.currentUser && window.currentUser.username) headers['X-User-Username'] = window.currentUser.username;
-    fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/data/members/' + memberId + '/reset-password', {
-        method: 'POST',
-        headers: headers,
-        body: JSON.stringify({ password: newPassword, confirmPassword: confirmPassword })
-    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, body: b }; }); })
-      .then(function (res) {
-        if (res.ok) {
-            var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-            if (oldWrap) oldWrap.style.display = '';
-            var cancelBtn = document.getElementById('password-reset-cancel-btn');
-            if (cancelBtn) cancelBtn.style.display = 'none';
-            window._passwordResetScreenMode = '';
-            window._adminUnlockMemberId = null;
-            window._adminTempPasswordRestoreStatus = null;
-            window._adminTempPasswordContext = null;
-            show('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
-            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-            if (typeof goToPage === 'function') goToPage('manage-members');
-        } else {
-            show((res.body && (res.body.error || res.body.message)) || 'Password reset failed.', 'Set Temporary Password');
-        }
-    }).catch(function (err) {
-        show('Password reset failed: ' + (err && err.message ? err.message : 'Network error'), 'Set Temporary Password');
-    });
-}
-
-
 function unlockMember(id) {
     if (!id) return;
     if (typeof canPerformAction === 'function' && typeof getCurrentRole === 'function') {
@@ -5729,17 +5734,7 @@ function unlockMember(id) {
             .then(function (res) {
                 if (!res.ok) throw new Error((res.body && res.body.error) ? res.body.error : ('HTTP ' + res.status));
                 loadMembersAndRender();
-                var member = (res.body && res.body.member) ? res.body.member : ((res.member) ? res.member : null);
-                var username = member && member.username ? member.username : '';
-                if (!username && Array.isArray(membersCache)) {
-                    var found = membersCache.find(function (m) { return Number(m.id) === Number(id); });
-                    username = found ? found.username : '';
-                }
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username);
-                } else {
-                    showAppModal('Account unlocked. Set a temporary password for this user.', 'Unlock');
-                }
+                showAppModal('Account unlocked.', 'Unlock');
             })
             .catch(function (err) {
                 showAppModal('Failed to unlock: ' + (err && err.message ? err.message : 'Unknown error'), 'Unlock');
@@ -5756,8 +5751,8 @@ function manageUserGroups() {
     if (typeof canEditMembers === 'function' && !canEditMembers()) {
         var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : null);
         if (show) show('You do not have permission to manage profile powers.', 'Permission');
-        return;
-    }
+            return;
+        }
     goToPage('manage-user-groups');
     displayUserGroupsList({ status: 'active' });
 }
@@ -5843,8 +5838,8 @@ function openEditUserGroup(id) {
             if (titleEl) titleEl.textContent = 'Edit Profile Power';
             if (typeof renderUserGroupPermissionCards === 'function') renderUserGroupPermissionCards();
             goToPage('edit-user-group');
-        })
-        .catch(function (err) {
+            })
+            .catch(function (err) {
             show('Failed to load group: ' + (err && err.message ? err.message : 'Unknown error'), 'User Groups');
         });
 }
@@ -6102,11 +6097,7 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
-                } else {
-                    show('Account enabled. Set a temporary password for this user.', 'Enable');
-                }
+                show('Account enabled.', 'Enable');
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
@@ -6133,6 +6124,7 @@ function enableMember(id) {
 
 // ----- Reports and audit from API -----
 var _auditLogViewLoggedForSession = false;
+var _reportsLoadSeq = 0;
 
 function loadReports(filterType) {
     if (!filterType && typeof isAuditOnlyReportsUser === 'function' && isAuditOnlyReportsUser()) {
@@ -6144,6 +6136,7 @@ function loadReports(filterType) {
     var bar = document.getElementById('audit-filters-bar');
     if (!tbody) return;
     if (typeof initAuditReportsVisibility === 'function') initAuditReportsVisibility();
+    var loadSeq = ++_reportsLoadSeq;
     tbody.innerHTML = '';
 
     if (filterType === 'audit') {
@@ -6187,24 +6180,29 @@ function loadReports(filterType) {
         var auditUrl = API_BASE + '/api/data/audit-log' + (q.length ? '?' + q.join('&') : '');
         showAuditTrailsLoadingOverlay();
         apiRequest(auditUrl).then(function (data) {
+            if (loadSeq !== _reportsLoadSeq) return;
             var list = (data && data.entries) ? data.entries : [];
             var filterTask = Promise.resolve();
             if (userEl && userEl.options.length <= 1) {
                 filterTask = apiRequest(API_BASE + '/api/data/audit-log').then(function (full) {
+                    if (loadSeq !== _reportsLoadSeq) return;
                     var fullList = (full && full.entries) ? full.entries : [];
                     _populateAuditFilterDropdowns(userEl, actionEl, fullList);
                 }).catch(function () {});
             }
             return filterTask.then(function () {
+                if (loadSeq !== _reportsLoadSeq) return;
+                tbody.innerHTML = '';
                 _renderAuditLogRows(tbody, list);
             });
         }).catch(function () {
+            if (loadSeq !== _reportsLoadSeq) return;
             tbody.innerHTML = '';
             var emptyRow = document.createElement('tr');
             emptyRow.innerHTML = '<td colspan="6">Unable to load audit log.</td>';
             tbody.appendChild(emptyRow);
         }).finally(function () {
-            hideAuditTrailsLoadingOverlay();
+            if (loadSeq === _reportsLoadSeq) hideAuditTrailsLoadingOverlay();
         });
         return;
     }
@@ -6215,36 +6213,38 @@ function loadReports(filterType) {
     }
 
     if (bar) bar.style.display = 'none';
-    if (theadRow) theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Creation Time</th><th>Action</th>';
+    if (theadRow) theadRow.innerHTML = '<th>SL No</th><th>Report Name</th><th>Status</th><th>Creation Time</th><th>Action</th>';
     var filter = _reportTypeFilter(filterType);
     apiRequest(API_BASE + '/api/data/reports?filter=' + encodeURIComponent(filter)).then(function (data) {
+        if (loadSeq !== _reportsLoadSeq) return;
+        tbody.innerHTML = '';
         var list = (data && data.reports) ? data.reports : [];
         if (!list.length) {
             var emptyRow = document.createElement('tr');
-            emptyRow.innerHTML = '<td colspan="4">No reports.</td>';
+            emptyRow.innerHTML = '<td colspan="5">No reports.</td>';
             tbody.appendChild(emptyRow);
         } else {
             list.forEach(function (r, i) {
                 var row = document.createElement('tr');
-                var name = r.name;
-                if (!name && r.type === 'validation') {
-                    if (!name) name = 'Validation - ' + (r.validationSubtype === 'load' ? 'USP 2' : 'USP 1');
-                }
-                if (!name && r.type === 'calibration') {
-                    name = r.name || 'Calibration Report';
-                }
-                if (!name) name = (r.recipe && r.recipe.productName) || 'Report ' + (r.id || (i + 1));
+                var name = formatReportListName(r, i, filterType);
                 var createdRaw = r.createdAt || r.completedAt || r.created || '';
                 var created = (typeof formatReportDate === 'function')
                     ? formatReportDate(createdRaw)
                     : createdRaw;
-                row.innerHTML = '<td>' + (i + 1) + '</td><td>' + name + '</td><td>' + created + '</td><td><button class="reports-open-btn" onclick="openReportPreview(' + (r.id || 0) + ')">Open</button></td>';
+                var appr = String(r.reportApprovalStatus || '').trim().toLowerCase();
+                var statusLabel = 'Approved';
+                var statusClass = 'report-status-approved';
+                if (appr === 'pending') { statusLabel = 'Unapproved'; statusClass = 'report-status-pending'; }
+                else if (appr === 'aborted') { statusLabel = 'Aborted'; statusClass = 'report-status-aborted'; }
+                row.innerHTML = '<td>' + (i + 1) + '</td><td>' + name + '</td><td><span class="report-status-badge ' + statusClass + '">' + statusLabel + '</span></td><td>' + created + '</td><td><button class="reports-open-btn" onclick="openReportPreview(' + (r.id || 0) + ')">Open</button></td>';
                 tbody.appendChild(row);
             });
         }
     }).catch(function () {
+        if (loadSeq !== _reportsLoadSeq) return;
+        tbody.innerHTML = '';
         var emptyRow = document.createElement('tr');
-        emptyRow.innerHTML = '<td colspan="4">Unable to load reports.</td>';
+        emptyRow.innerHTML = '<td colspan="5">Unable to load reports.</td>';
         tbody.appendChild(emptyRow);
     });
 }
@@ -6329,6 +6329,9 @@ function userCanExportToUsb(userObj) {
 
 function refreshReportsActionButtons() {
     var u = window.currentUser;
+    var canReports = typeof userCanViewReports === 'function' && userCanViewReports(u);
+    var unapprBtn = document.querySelector('.reports-filter-unapproved');
+    if (unapprBtn) unapprBtn.style.display = canReports ? '' : 'none';
     var expBtn = document.querySelector('.reports-filter-export');
     if (expBtn) {
         expBtn.style.display = u && typeof userCanExportToUsb === 'function' && userCanExportToUsb(u) ? '' : 'none';
@@ -6360,7 +6363,7 @@ function initAuditReportsVisibility() {
     // Must show again after a prior non-audit user hid the button in this SPA session.
     auditBtn.style.display = (typeof canViewAuditLog === 'function' && canViewAuditLog()) ? '' : 'none';
     var auditOnly = typeof isAuditOnlyReportsUser === 'function' && isAuditOnlyReportsUser();
-    ['test', 'validation', 'calibration', 'recipes'].forEach(function (kind) {
+    ['test', 'validation', 'calibration', 'unapproved', 'recipes'].forEach(function (kind) {
         var btn = document.querySelector('.reports-filter-' + kind);
         if (btn) btn.style.display = auditOnly ? 'none' : '';
     });
@@ -6469,10 +6472,22 @@ function exportAuditTrails() {
                                 var exportId = res.export_id || '';
                                 showAuditExportVerifyModal().then(function (verified) {
                                     if (!verified) {
-                                        showAppModal(
-                                            'Export not verified. Check the USB pendrive and use Export Audit Trails again when ready.\n\nNo data will be erased until you confirm a successful export.',
-                                            titleText
-                                        );
+                                        showLoadingOverlay(titleText, 'Recording failed export...', { cancellable: false });
+                                        apiRequest(API_BASE + '/api/audit/export/confirm', {
+                                            method: 'POST',
+                                            body: { export_id: exportId, verified: false }
+                                        }).catch(function () { return null; }).then(function () {
+                                            hideLoadingOverlay();
+                                            showAppModal(
+                                                'Export failed. Exporting audit trails again...',
+                                                titleText,
+                                                function () {
+                                                    if (typeof exportAuditTrails === 'function') {
+                                                        exportAuditTrails();
+                                                    }
+                                                }
+                                            );
+                                        });
                                         return;
                                     }
                                     if (!exportId) {
@@ -6527,7 +6542,8 @@ function exportFilteredReports() {
     // Export Reports never writes the audit-trail PDF. That file has its own button.
     // Doing both from this button was exporting the audit trail (and a second copy
     // if the audit button was also triggered) instead of the report list.
-    var filter = _reportTypeFilter(currentReportFilter);
+    // Always export all report types — do not inherit the Reports page type filter.
+    var filter = 'all';
     showLoadingOverlay('Export Reports', 'Loading report list...', { cancellable: false });
     apiRequest(API_BASE + '/api/data/reports?filter=' + encodeURIComponent(filter)).then(function (data) {
         var list = (data && data.reports) ? data.reports : [];
@@ -6539,11 +6555,11 @@ function exportFilteredReports() {
         }
         showConfirmModal(
             'Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') +
-            ' to USB (filter: ' + filter + ')?',
+            ' to USB (all report types)?',
             'Export Reports'
         ).then(function (ok) {
             if (!ok) return;
-            _exportReportsWithFlow(ids, { title: 'Export Reports (' + filter + ')' });
+            _exportReportsWithFlow(ids, { title: 'Export Reports' });
         });
     }).catch(function (err) {
         hideLoadingOverlay();
@@ -6905,10 +6921,17 @@ function openReportPreview(reportId, options) {
                 showAppModal('Could not render report preview: ' + (populateErr && populateErr.message ? populateErr.message : 'Display error'), 'Reports');
                 return;
             }
-            setReportApprovalGateFromPreview(data.preview, reportId);
+            // Hard lock only after a just-finished test/validation (setGate: true).
+            // Opening from Unapproved/Reports must not trap the next user.
+            if (options.setGate) {
+                setReportApprovalGateFromPreview(data.preview, reportId);
+            } else if (!hasActiveReportApprovalGate() ||
+                (window._reportApprovalGate && Number(window._reportApprovalGate.reportId) === Number(reportId))) {
+                clearReportApprovalGate();
+            }
             applyReportPreviewLockUi(data.preview);
             goToPage('report-preview');
-            startReportApprovalPollIfLocked();
+            if (options.setGate) startReportApprovalPollIfLocked();
             setTimeout(function () {
                 if (isReportPreviewNavigationLocked(data.preview)) {
                     scrollReportPendingBannerIntoView();
@@ -7045,6 +7068,8 @@ function _populateLegacyReportPreview(preview) {
         derived.productName || preview.productName || preview.name || recipe.productName || recipe.name || td.productName || td.name || '--');
     setReportEl('report-batch-number',
         derived.batchNumber || preview.batchNumber || recipe.batchNumber || td.batchNumber || '--');
+    setReportEl('report-ar-number',
+        derived.arNumber || preview.arNumber || recipe.arNumber || td.arNumber || 'N/A');
     setReportEl('report-media',
         derived.media || preview.media || recipe.media || td.media || '--');
     setReportEl('report-mesh',
@@ -7358,6 +7383,16 @@ function verifyReportApproverInline(method) {
         setReportApproveVerifyError('Enter Reviewer or Admin User ID and password.');
         return Promise.resolve(null);
     }
+    if (typeof isCurrentUserReportOperator === 'function' && isCurrentUserReportOperator(window._lastReportPreview)) {
+        var opUser = typeof getReportOperatedByUsername === 'function'
+            ? getReportOperatedByUsername(window._lastReportPreview) : '';
+        var enteredNorm = typeof normalizeReportUsername === 'function'
+            ? normalizeReportUsername(username) : String(username).trim().toLowerCase();
+        if (opUser && enteredNorm && enteredNorm === opUser) {
+            setReportApproveVerifyError('You cannot approve your own report. A Reviewer or Admin must sign below.');
+            return Promise.resolve(null);
+        }
+    }
     return apiRequest(API_BASE + '/api/data/auth/approval-verify', {
         method: 'POST',
         body: {
@@ -7369,13 +7404,7 @@ function verifyReportApproverInline(method) {
         }
     }).then(function (data) {
         if (!data || !data.ok || !data.token) {
-            var verr = (data && data.error) ? String(data.error) : 'Verification failed.';
-            if (typeof isOwnReportApprovalError === 'function' && isOwnReportApprovalError(verr)) {
-                if (typeof notifyOwnReportApprovalBlocked === 'function') notifyOwnReportApprovalBlocked();
-                else setReportApproveVerifyError(verr);
-                return null;
-            }
-            setReportApproveVerifyError(verr);
+            setReportApproveVerifyError((data && data.error) ? String(data.error) : 'Verification failed.');
             return null;
         }
         return String(data.token);
@@ -8950,6 +8979,8 @@ function closeBatchNumberModal() {
     if (overlay) overlay.style.display = 'none';
     var input = document.getElementById('load-recipe-batch-input');
     if (input) input.value = '';
+    var arInput = document.getElementById('load-recipe-ar-input');
+    if (arInput) arInput.value = '';
     pendingRecipeToLoad = null;
     pendingRecipeLoadContext = null;
 }
@@ -9963,12 +9994,12 @@ function finishValidationReportSaved(reportId) {
                 }
             }, 400);
         } else {
+            currentReportFilter = 'validation';
             goToPage('reports');
-            if (typeof loadReports === 'function') loadReports('validation');
         }
     } else {
+        currentReportFilter = 'validation';
         goToPage('reports');
-        if (typeof loadReports === 'function') loadReports('validation');
     }
 }
 
@@ -10367,48 +10398,69 @@ function saveNewMember() {
         return;
     }
 
-    var allowList = (_addMemberFeatureOverrides && _addMemberFeatureOverrides.allow) ? _addMemberFeatureOverrides.allow.slice() : [];
-    if (allowList.length < 1) {
-        showAppModal('Select at least one user functionality to continue.', 'Add Member');
-        return;
-    }
-    if (!sessionCanAssignFeatureOverrides()) {
-        showAppModal('You do not have permission to assign permission cards.', 'Add Member');
+    var overrides = _addMemberFeatureOverrides || { allow: [], deny: [] };
+    var hasOverrides = (overrides.allow && overrides.allow.length) || (overrides.deny && overrides.deny.length);
+    if (hasOverrides && !sessionCanAssignFeatureOverrides()) {
+        showAppModal('You do not have permission to assign permission cards when creating a member.', 'Add Member');
         return;
     }
 
+    var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
+    if (!groupMeta) {
+        showAppModal('Select a profile power for this member.', 'Add Member');
+        return;
+    }
+    // Profile Power is the source of truth for permission cards on create.
+    if (groupMeta.allow && groupMeta.allow.length) {
+        overrides = { allow: groupMeta.allow.slice(), deny: [] };
+        _addMemberFeatureOverrides = overrides;
+        if (typeof renderAddMemberPermissionCards === 'function') {
+            renderAddMemberPermissionCards({ locked: true });
+        }
+    }
+    if (typeof _addMemberPermissionsPanelShouldShow === 'function' && _addMemberPermissionsPanelShouldShow()) {
+        var allowList = (overrides.allow && overrides.allow.length) ? overrides.allow : [];
+        if (allowList.length < 1) {
+            showAppModal('Select at least one user functionality to continue.', 'Add Member');
+            return;
+        }
+    }
+
+    role = groupMeta.name;
+    var roleHiddenEl = document.getElementById('selected-role');
+    if (roleHiddenEl) roleHiddenEl.value = role;
     var payload = {
         name: fullName,
         username: username,
         password: password,
         role: role,
+        userGroupId: groupMeta.id,
+        userGroupName: groupMeta.name,
         featureOverrides: {
-            allow: allowList,
+            allow: (overrides.allow || []).slice(),
             deny: []
         }
     };
 
-    apiRequest(API_BASE + '/api/data/members', {
-        method: 'POST',
-        body: payload
-    }).then(function (data) {
-        if (data && data.id) {
-            _addMemberLastSavedId = data.id;
-            var savedMember = (data && data.member) ? data.member : {
-                id: data.id, name: fullName, username: username, role: role
-            };
-            _clearAddMemberForm();
-            if (biometricEnabledSetting) {
-                _populateMemberBiometricSummary(savedMember);
-                goToPage('member-biometric');
-            } else {
-                showAppModal('Member saved successfully.', 'Add Member');
-                loadMembersAndRender();
-                goToPage('manage-members');
-            }
-        } else {
-            showAppModal((data && data.error) || 'Failed to save member.', 'Add Member');
-        }
+    // Defer persist until Skip / biometric success so Back does not create the member.
+    _pendingNewMemberDraft = payload;
+    window._pendingNewMemberDraft = payload;
+    _clearAddMemberForm();
+
+    if (biometricEnabledSetting) {
+        _populateMemberBiometricSummary({
+            name: fullName,
+            username: username,
+            role: role
+        });
+        goToPage('member-biometric');
+        return;
+    }
+
+    commitPendingNewMemberDraft().then(function () {
+        showAppModal('Member saved successfully.', 'Add Member');
+        if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        goToPage('user-profile');
     }).catch(function (err) {
         showAppModal('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
     });
@@ -10498,6 +10550,95 @@ function disableMember(id) {
 var _addMemberFeatureOverrides = { allow: [], deny: [] };
 var _addMemberLastSavedId = null;
 var editingMemberId = null;
+var _pendingNewMemberDraft = null;
+var _pendingEditMemberDraft = null;
+
+function discardPendingMemberDrafts() {
+    if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
+    if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+    _pendingEditMemberDraft = null;
+    window._pendingEditMemberDraft = null;
+}
+
+function commitPendingEditMemberDraft() {
+    var draft = _pendingEditMemberDraft || window._pendingEditMemberDraft;
+    if (!draft || draft.memberId == null || !draft.member) return Promise.resolve(null);
+    return apiRequest(API_BASE + '/api/data/members/' + draft.memberId, {
+        method: 'PUT',
+        body: draft.member
+    }).then(function (data) {
+        _pendingEditMemberDraft = null;
+        window._pendingEditMemberDraft = null;
+        return data;
+    });
+}
+
+function commitAllPendingMemberDrafts(bioMeta) {
+    bioMeta = bioMeta || null;
+    var createDraft = (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft)
+        || (typeof window !== 'undefined' && window._pendingNewMemberDraft)
+        || null;
+    if (createDraft && bioMeta && bioMeta.templateId != null) {
+        createDraft.fingerprintTemplateId = bioMeta.templateId;
+        createDraft.biometricEnrollmentStatus = 'enrolled';
+        createDraft.biometricEnrolledAt = Math.floor(Date.now() / 1000);
+        createDraft.biometricEnabled = true;
+        _pendingNewMemberDraft = createDraft;
+        window._pendingNewMemberDraft = createDraft;
+    }
+    var editDraft = (typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft)
+        || (typeof window !== 'undefined' && window._pendingEditMemberDraft)
+        || null;
+    if (editDraft && editDraft.member && bioMeta && bioMeta.templateId != null) {
+        editDraft.member.fingerprintTemplateId = bioMeta.templateId;
+        editDraft.member.biometricEnrollmentStatus = 'enrolled';
+        editDraft.member.biometricEnrolledAt = Math.floor(Date.now() / 1000);
+        editDraft.member.biometricEnabled = true;
+        _pendingEditMemberDraft = editDraft;
+        window._pendingEditMemberDraft = editDraft;
+    }
+    if (createDraft && typeof commitPendingNewMemberDraft === 'function') {
+        return commitPendingNewMemberDraft();
+    }
+    if (editDraft && typeof commitPendingEditMemberDraft === 'function') {
+        return commitPendingEditMemberDraft();
+    }
+    return Promise.resolve(null);
+}
+
+function discardPendingNewMemberDraft() {
+    if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
+    _pendingNewMemberDraft = null;
+    window._pendingNewMemberDraft = null;
+    _pendingEditMemberDraft = null;
+    window._pendingEditMemberDraft = null;
+    _addMemberLastSavedId = null;
+}
+
+function commitPendingNewMemberDraft() {
+    var draft = _pendingNewMemberDraft || window._pendingNewMemberDraft;
+    if (!draft) return Promise.resolve(null);
+    return apiRequest(API_BASE + '/api/data/members', {
+        method: 'POST',
+        body: draft
+    }).then(function (data) {
+        if (!data || !data.id) {
+            throw new Error((data && data.error) || 'Failed to save member.');
+        }
+        _addMemberLastSavedId = data.id;
+        var savedMember = (data && data.member) ? data.member : {
+            id: data.id,
+            name: draft.name,
+            username: draft.username,
+            role: draft.role
+        };
+        discardPendingNewMemberDraft();
+        // Keep last saved id for biometric enroll association after commit.
+        _addMemberLastSavedId = data.id;
+        return { data: data, member: savedMember };
+    });
+}
+
 
 function sessionCanAssignFeatureOverrides() {
     var u = window.currentUser;
@@ -10638,7 +10779,7 @@ function openEditMember(id) {
             if (!isSelf) _loadMemberOverridesIntoPanel(member.featureOverrides);
             _setAddMemberPageMode(true, isSelf);
             if (typeof _loadUserGroupsIntoMemberForm === 'function') _loadUserGroupsIntoMemberForm();
-    goToPage('add-member');
+            goToPage('add-member');
             setTimeout(function () {
                 if (typeof ensureAddMemberPageScroll === 'function') ensureAddMemberPageScroll();
             }, 60);
@@ -10662,7 +10803,16 @@ function _refreshAddMemberPermissionsPanelVisibility() {
     var show = _addMemberPermissionsPanelShouldShow();
     panel.classList.toggle('is-hidden', !show);
     panel.setAttribute('aria-hidden', show ? 'false' : 'true');
-    if (show) renderAddMemberPermissionCards();
+    if (show) {
+        var gsel = document.getElementById('add-member-user-group');
+        var lock = !!(gsel && gsel.value);
+        // Keep card selection in sync with the selected Profile Power.
+        if (lock && typeof applySelectedUserGroupToMemberForm === 'function') {
+            applySelectedUserGroupToMemberForm();
+        } else {
+            renderAddMemberPermissionCards({ locked: lock });
+        }
+    }
     if (show && typeof ensureAddMemberPageScroll === 'function') {
         setTimeout(ensureAddMemberPageScroll, 0);
     }
@@ -10697,7 +10847,7 @@ function renderAddMemberPermissionCards(opts) {
             card.style.opacity = selected ? '1' : '0.45';
             card.setAttribute('title', selected ? 'Granted by profile power' : 'Not in selected profile power');
         } else {
-            card.addEventListener('click', function () { togglePermissionCardAllow(key); });
+        card.addEventListener('click', function () { togglePermissionCardAllow(key); });
         }
         grid.appendChild(card);
     });
@@ -10771,6 +10921,8 @@ function openAddMember() {
     editingMemberId = null;
     _clearAddMemberForm();
     _refreshAddMemberPermissionsPanelVisibility();
+    // Load saved Profile Power recipes into the selector (same as leak test).
+    if (typeof _loadUserGroupsIntoMemberForm === 'function') _loadUserGroupsIntoMemberForm();
     goToPage('add-member');
     setTimeout(function () {
         if (typeof ensureAddMemberPageScroll === 'function') ensureAddMemberPageScroll();
@@ -10803,11 +10955,7 @@ function skipMemberBiometricEnrollment() {
     var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
     var isEdit = !!(!((typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft) || window._pendingNewMemberDraft)
         && ((typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft) || window._pendingEditMemberDraft));
-    
     var isEnable = !!(window._pendingEnableMemberDraft);
-    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' ? _pendingEnableMemberDraft : null)) : null;
-    var enableIdForTemp = enableDraftForTemp && enableDraftForTemp.memberId != null ? enableDraftForTemp.memberId : null;
-    var enableUserForTemp = enableDraftForTemp ? String(enableDraftForTemp.username || '').trim() : '';
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
     var commit = Promise.resolve(null);
     if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
@@ -10823,10 +10971,6 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
-            showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
-            return;
-        }
         var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
         var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
         show(msg, title);
@@ -10838,8 +10982,33 @@ function skipMemberBiometricEnrollment() {
 
 
 function backToMemberAfterBiometric() {
-    _addMemberLastSavedId = null;
-    goToPage('user-profile');
+    var returnPage = window._biometricEnrollReturnPage || window._biometricReturnPage || 'user-profile';
+    var wasEnable = !!(window._pendingEnableMemberDraft);
+    var uname = '';
+    if (typeof _getBiometricEnrollUsername === 'function') {
+        try { uname = _getBiometricEnrollUsername() || ''; } catch (e) {}
+    }
+    if (!uname) {
+        var d = window._pendingNewMemberDraft || window._pendingEnableMemberDraft
+            || (typeof _pendingNewMemberDraft !== 'undefined' ? _pendingNewMemberDraft : null);
+        if (d && d.username) uname = String(d.username).trim();
+    }
+    if (uname) {
+        apiRequest(API_BASE + '/api/biometric/enroll/cancel', {
+            method: 'POST',
+            body: { username: uname }
+        }).catch(function () {});
+    }
+    if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
+    if (typeof discardPendingMemberDrafts === 'function') discardPendingMemberDrafts();
+    else if (typeof discardPendingNewMemberDraft === 'function') discardPendingNewMemberDraft();
+    if (typeof _pendingEditMemberDraft !== 'undefined') _pendingEditMemberDraft = null;
+    window._pendingEditMemberDraft = null;
+    if (typeof _addMemberLastSavedId !== 'undefined') _addMemberLastSavedId = null;
+    window._addMemberLastSavedId = null;
+    window._biometricEnrollReturnPage = null;
+    window._biometricReturnPage = null;
+    goToPage(wasEnable ? 'disabled-members' : returnPage);
 }
 
 /** Profile identity is read-only; password changes use Edit Password → Change Password page. */

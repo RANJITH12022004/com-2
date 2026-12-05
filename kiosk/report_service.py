@@ -38,6 +38,7 @@ def generate_report(
             "name": recipe.get("name") or recipe.get("productName"),
             "productName": recipe.get("productName") or td.get("productName"),
             "batchNumber": recipe.get("batchNumber") or td.get("batchNumber") or td.get("batch"),
+            "analysisReportNo": recipe.get("analysisReportNo") or td.get("analysisReportNo") or "",
             "unit": recipe.get("unit") or td.get("unit"),
             "sampleSize": recipe.get("sampleSize") if recipe.get("sampleSize") is not None else td.get("sampleSize"),
             "shape": recipe.get("shape") or td.get("shape"),
@@ -1166,14 +1167,23 @@ def export_reports_to_usb(
                     "error": f"Missing pdf_html_by_id for report {report_id}",
                 }
             timestamp = report.get("createdAt", datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
-            safe_ts = "".join(c for c in str(timestamp) if c.isalnum() or c in "-_.T")
+            # Short FAT-safe names — long product/ISO stamps cause intermittent VFAT write failures.
+            safe_ts = "".join(c for c in str(timestamp) if c.isalnum() or c in "-_")[:20] or "ts"
             recipe_name = report.get("recipe", {}).get("productName") or report.get("name") or "report"
             safe_name = "".join(c for c in recipe_name if c.isalnum() or c in "-_") or "report"
+            safe_name = safe_name[:40]
             filename = f"{safe_name}_{report_id}_{safe_ts}.pdf"
             export_file = export_dir / filename
             import print_formats
 
             print_formats.render_html_to_a4_pdf(html, export_file)
+            if not export_file.exists() or export_file.stat().st_size <= 0:
+                return {
+                    "success": False,
+                    "error": f"USB write failed for report {report_id} (empty or missing file)",
+                    "failed": [{"id": report_id, "reason": "copy"}],
+                    "exported_files": exported_files,
+                }
             exported_files.append(str(export_file))
         return {"success": True, "exported_files": exported_files, "count": len(exported_files)}
     except Exception as e:

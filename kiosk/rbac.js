@@ -413,5 +413,10 @@ function checkNavigationAccess(screenId) {
   if (screenId === 'validate') {
     return canAccessValidationOrCalibration(userObj || role);
   }
+  // Reports hub is shared: allow with reports-view and/or audit-view (do not block sidebar).
+  if (screenId === 'reports') {
+    var subject = userObj || role;
+    return canAccess(subject, 'reports-view') || canAccess(subject, 'audit-view');
+  }
   return canAccess(userObj || role, featureKey);
 }

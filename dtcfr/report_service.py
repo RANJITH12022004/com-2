@@ -40,6 +40,7 @@ def generate_report(
             "name": recipe.get("name") or recipe.get("productName") or test_data.get("name") or test_data.get("productName"),
             "productName": recipe.get("productName") or test_data.get("productName") or test_data.get("name"),
             "batchNumber": recipe.get("batchNumber") or test_data.get("batchNumber"),
+            "arNumber": recipe.get("arNumber") if recipe.get("arNumber") is not None else test_data.get("arNumber"),
             "media": recipe.get("media") if recipe.get("media") is not None else test_data.get("media"),
             "mesh": recipe.get("mesh") if recipe.get("mesh") is not None else test_data.get("mesh"),
             "unit": recipe.get("unit"),
@@ -506,6 +507,12 @@ def build_test_report_derived(
             or td.get("batch2")
             or report.get("batch1")
             or report.get("batch2")
+        ),
+        "arNumber": (
+            report.get("arNumber")
+            or td.get("arNumber")
+            or recipe.get("arNumber")
+            or ""
         ),
         "productName": (
             report.get("productName")
@@ -1004,6 +1011,7 @@ def get_report_preview_data(report: Dict[str, Any]) -> Dict[str, Any]:
         preview["mode"] = preview["reportDerived"].get("mode") or preview.get("mode")
         preview["productName"] = preview["reportDerived"].get("productName") or report.get("productName") or report.get("name")
         preview["batchNumber"] = preview["reportDerived"].get("batchNumber") or report.get("batchNumber")
+        preview["arNumber"] = preview["reportDerived"].get("arNumber") if preview["reportDerived"].get("arNumber") is not None else report.get("arNumber")
         preview["media"] = preview["reportDerived"].get("media") if preview["reportDerived"].get("media") is not None else report.get("media")
         preview["mesh"] = preview["reportDerived"].get("mesh") if preview["reportDerived"].get("mesh") is not None else report.get("mesh")
         preview["durationSeconds"] = preview["reportDerived"].get("durationSeconds")

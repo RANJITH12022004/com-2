@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="base.css?v=20261126login">
     <link rel="stylesheet" href="layout.css?v=20261126parity">
     <link rel="stylesheet" href="components.css?v=20261107u">
-    <link rel="stylesheet" href="styles.css?v=20261126bioText">
+    <link rel="stylesheet" href="styles.css?v=20261202sampleSizeHashFix">
 </head>
 
 <body>
@@ -433,6 +433,12 @@
                                 <input type="number" id="recipe-batch-size" class="input-field" min="1"
                                     placeholder="Optional batch size">
                             </div>
+                            <div class="form-group" id="analysis-report-no-group">
+                                <label for="recipe-analysis-report-no">Analysis Report No. (optional)</label>
+                                <input type="text" id="recipe-analysis-report-no" class="input-field"
+                                    placeholder="Optional A.R. No"
+                                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                            </div>
                             <div class="form-group">
                                 <label>Sample Size (Max 100)</label>
                                 <div class="input-with-icon">
@@ -497,7 +503,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-thickness" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Thickness')">
+                                            <input type="text" inputmode="numeric" id="param-samples-thickness" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Thickness')">
                                         </div>
                                         <span class="param-error" id="thickness-error" style="display:none;"></span>
                                     </div>
@@ -510,7 +516,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-diameter" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal((document.getElementById('param-diameter-label-span')||{}).textContent||'Diameter')">
+                                            <input type="text" inputmode="numeric" id="param-samples-diameter" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal((document.getElementById('param-diameter-label-span')||{}).textContent||'Diameter')">
                                         </div>
                                         <span class="param-error" id="diameter-error" style="display:none;"></span>
                                     </div>
@@ -523,7 +529,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-width" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Width')">
+                                            <input type="text" inputmode="numeric" id="param-samples-width" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Width')">
                                         </div>
                                         <span class="param-error" id="width-error" style="display:none;"></span>
                                     </div>
@@ -536,7 +542,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-length" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Length')">
+                                            <input type="text" inputmode="numeric" id="param-samples-length" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Length')">
                                         </div>
                                         <span class="param-error" id="length-error" style="display:none;"></span>
                                     </div>
@@ -549,7 +555,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-hardness" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Hardness')">
+                                            <input type="text" inputmode="numeric" id="param-samples-hardness" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Hardness')">
                                         </div>
                                         <span class="param-error" id="hardness-error" style="display:none;"></span>
                                     </div>
@@ -562,7 +568,7 @@
                                         </label>
                                         <div class="param-samples-row">
                                             <label class="param-samples-label">Samples:</label>
-                                            <input type="number" id="param-samples-weight" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Weight')">
+                                            <input type="text" inputmode="numeric" id="param-samples-weight" class="input-field param-samples param-samples-clickable" value="" min="1" max="100" readonly placeholder="Enter" onclick="openParamConfigModal('Weight')">
                                         </div>
                                         <span class="param-error" id="weight-error" style="display:none;"></span>
                                     </div>
@@ -1122,6 +1128,10 @@
                                     <td id="report-batch-number"></td>
                                 </tr>
                                 <tr>
+                                    <th>ANALYSIS REPORT NO.</th>
+                                    <td id="report-analysis-no" colspan="3"></td>
+                                </tr>
+                                <tr>
                                     <th>MODE</th>
                                     <td id="report-mode"></td>
                                     <th>SHAPE</th>
@@ -1611,29 +1621,16 @@
                                     </svg>
                                 </div>
                                 <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
-                                </div>
-                            </div>
-                            <div class="profile-edit-form">
-                                <div class="form-group full-width">
-                                    <label>Full Name</label>
-                                    <input type="text" id="profile-fullname" class="input-field"
-                                        placeholder="Full name" readonly tabindex="-1">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label>User ID</label>
-                                    <input type="text" id="profile-userid" class="input-field"
-                                        placeholder="User ID" readonly tabindex="-1" autocomplete="off">
-                                </div>
-                                <div class="form-group full-width">
-                                    <button type="button" class="btn btn-blue btn-block" onclick="openProfilePasswordReset()">Edit Password</button>
+                                    <h2 id="profile-name-display">---</h2>
+                                    <p class="profile-username-line">User ID: <span id="profile-username-display">--</span></p>
+                                    <span id="profile-role-display" class="role-badge">---</span>
                                 </div>
                             </div>
                         </div>
                         <div class="profile-actions">
-                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
-                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
+                            <button type="button" class="btn btn-blue btn-block" id="btn-profile-change-password" onclick="openProfilePasswordChange()">Change Password</button>
+                            <button type="button" class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
+                            <button type="button" class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
                         </div>
                     </div>
                 </div>
@@ -1849,6 +1846,9 @@
                                 <span class="info-separator">|</span>
                                 <span class="info-label">Batch:</span>
                                 <span class="info-value" id="run-batch-no">--</span>
+                                <span class="info-separator" id="run-analysis-no-sep" style="display: none;">|</span>
+                                <span class="info-label" id="run-analysis-no-label" style="display: none;">A.R. No:</span>
+                                <span class="info-value" id="run-analysis-no" style="display: none;">--</span>
                                 <span class="info-separator">|</span>
                                 <span class="info-label">Shape:</span>
                                 <span class="info-value run-shape-inline">
@@ -2004,7 +2004,7 @@
                                     </svg>
                                 </div>
                                 <h3>Reports</h3>
-                                <p>Export currently filtered report list</p>
+                                <p>Export all test, validation, and calibration reports</p>
                             </button>
                             <button id="export-audit-trails-card" class="settings-card settings-recipes" onclick="exportFromSelection('audit')" style="width: 100%;">
                                 <div class="settings-icon">
@@ -2081,7 +2081,7 @@
                             </div>
                         </div>
                         <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
-<table id="user-groups-table" class="member-table members-table" style="width:100%;">
+<table id="user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -2105,7 +2105,7 @@
                             </div>
                         </div>
                         <div id="disabled-user-groups-empty-state" class="empty-state" style="display:none;">No disabled profile powers.</div>
-                        <table id="disabled-user-groups-table" class="member-table members-table" style="width:100%;">
+                        <table id="disabled-user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -2314,7 +2314,7 @@
             <h3 id="param-samples-modal-title" class="param-config-modal-title">Samples for Thickness</h3>
             <div class="param-config-modal-body">
                 <label>Number of samples</label>
-                <input type="number" id="param-samples-modal-input" class="input-field" value="" min="1" max="100" placeholder="Enter"
+                <input type="text" inputmode="numeric" id="param-samples-modal-input" class="input-field" value="" min="1" max="100" placeholder="Enter"
                     oninput="enforceMaxSampleSize100(this, { showModal: true })">
             </div>
             <div class="param-config-modal-buttons">
@@ -2324,15 +2324,20 @@
         </div>
     </div>
 
-    <!-- Batch Number Modal for Load Recipe -->
+    <!-- Batch Number Modal for Load Recipe (same mapping as leaktest: batch + optional A.R.) -->
     <div id="batch-number-modal" class="modal-overlay param-config-modal" style="display: none;">
         <div class="param-config-modal-content">
             <h3 class="param-config-modal-title">Enter Batch Number</h3>
             <div class="param-config-modal-body">
                 <label for="load-recipe-batch-input">Batch Number <span class="required">*</span></label>
-                <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
+                <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number"
+                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                 <label for="load-recipe-batch-size-input" style="margin-top:10px;display:block;">Batch Size (optional)</label>
-                <input type="number" id="load-recipe-batch-size-input" class="input-field" min="1" placeholder="Optional">
+                <input type="number" id="load-recipe-batch-size-input" class="input-field" min="1" placeholder="Optional"
+                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                <label for="load-recipe-analysis-no" style="margin-top:10px;display:block;">Analysis Report No. (optional)</label>
+                <input type="text" id="load-recipe-analysis-no" class="input-field" placeholder="Optional A.R. No"
+                    onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
             </div>
             <div class="param-config-modal-buttons">
                 <button class="btn btn-secondary" onclick="closeBatchNumberModal()">Cancel</button>
@@ -2416,11 +2421,11 @@
 
     
     <script src="keyboard.js?v=20260720f"></script>
-    <script src="rbac.js?v=20260725c"></script>
-    <script src="approval_biometric.js?v=20261126bioFix2"></script>
+    <script src="rbac.js?v=20261201reportsAuditNav"></script>
+    <script src="approval_biometric.js?v=20261202pwdCycleLogout"></script>
     <script src="validation.js?v=20260727c"></script>
-    <script src="script.js?v=20261126exportConfirm"></script>
-    <script src="profile_compliance.js?v=20261126exportConfirm"></script>
+    <script src="script.js?v=20261202pwdCycleLogout"></script>
+    <script src="profile_compliance.js?v=20261202pwdCycleLogout"></script>
 </body>
 
 </html>

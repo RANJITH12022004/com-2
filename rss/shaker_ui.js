@@ -440,12 +440,14 @@
     function buildShakerRecipeFromQuickForm() {
         var productName = (document.getElementById('quick-product-name') || {}).value || '';
         var batchNumber = (document.getElementById('quick-batch-number') || {}).value || '';
+        var arNumber = (document.getElementById('quick-ar-number') || {}).value || '';
         var amplitudeRaw = typeof normalizeAmplitudeValue === 'function'
             ? normalizeAmplitudeValue((document.getElementById('quick-amplitude') || {}).value)
             : parseFloat((document.getElementById('quick-amplitude') || {}).value);
         var mode = getQuickShakerMode();
         productName = productName.trim();
         batchNumber = batchNumber.trim();
+        arNumber = String(arNumber || '').trim();
         if (!productName || !batchNumber) {
             showAppModal('Please enter product name and batch number.', 'Quick Test');
             return null;
@@ -464,6 +466,7 @@
         var recipe = {
             productName: productName,
             batchNumber: batchNumber,
+            arNumber: arNumber || '',
             shakerMode: mode,
             amplitude: amplitude,
             numSieves: sieveData.numSieves,
@@ -693,6 +696,7 @@
                 result: 'PENDING',
                 drumCount: 1,
                 batchNumber: recipe.batchNumber,
+                arNumber: recipe.arNumber || '',
                 productName: recipe.productName,
                 numSieves: numSieves,
                 sieveSizes: recipe.sieveSizes || [],
@@ -789,6 +793,7 @@
 
         if (_srEl('tr-product-name')) _srEl('tr-product-name').textContent = recipe.productName || recipe.name || '--';
         if (_srEl('tr-batch-number')) _srEl('tr-batch-number').textContent = recipe.batchNumber || '--';
+        if (_srEl('tr-ar-number')) _srEl('tr-ar-number').textContent = recipe.arNumber || 'N/A';
         if (_srEl('tr-mode')) _srEl('tr-mode').textContent = shakerModeLabel(recipe.shakerMode);
         if (_srEl('tr-amplitude')) {
             _srEl('tr-amplitude').textContent = (typeof formatAmplitudeDisplay === 'function')
@@ -1594,6 +1599,7 @@
     window._finalizeRecipeLoad = function (recipe, ctx) {
         var resolvedCtx = ctx || {};
         recipe.batchNumber = resolvedCtx.batchNumber1 || resolvedCtx.batchNumber || '--';
+        recipe.arNumber = resolvedCtx.arNumber != null ? String(resolvedCtx.arNumber).trim() : '';
         if (recipe.sieveAnalysis === undefined || recipe.sieveAnalysis === null) {
             recipe.sieveAnalysis = true;
         } else {
@@ -1601,7 +1607,8 @@
         }
         pendingRecipeLoadContext = null;
         pendingRecipeToLoad = null;
-        logAuditEvent('Loaded recipe', (recipe.productName || 'Recipe') + ', batch ' + (recipe.batchNumber || '--'), {
+        logAuditEvent('Loaded recipe', (recipe.productName || 'Recipe') + ', batch ' + (recipe.batchNumber || '--') +
+            (recipe.arNumber ? (', AR ' + recipe.arNumber) : ''), {
             eventType: 'lifecycle'
         });
         startTestRun(recipe);
@@ -1609,7 +1616,9 @@
 
     window.confirmBatchNumberAndLoad = function () {
         var input = document.getElementById('load-recipe-batch-input');
+        var arInput = document.getElementById('load-recipe-ar-input');
         var batch = input ? input.value.trim() : '';
+        var arNumber = arInput ? String(arInput.value || '').trim() : '';
         if (!pendingRecipeToLoad) {
             closeBatchNumberModal();
             return;
@@ -1624,7 +1633,7 @@
         }
         var recipe = Object.assign({}, pendingRecipeToLoad);
         closeBatchNumberModal();
-        _finalizeRecipeLoad(recipe, { batchNumber1: batch, batchNumber: batch });
+        _finalizeRecipeLoad(recipe, { batchNumber1: batch, batchNumber: batch, arNumber: arNumber || '' });
     };
     // === Sieve Shaker Validation ===
     var _valState = {

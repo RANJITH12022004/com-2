@@ -248,13 +248,6 @@ def _thermal_logo_raster_bytes() -> Optional[bytes]:
         return None
 
 
-def _strip_thermal_logo_marker(text: str) -> str:
-    return "\n".join(
-        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        if str(ln).strip() != "[LOGO]"
-    )
-
-
 def _send_thermal_logo(ser, baud: int) -> bool:
     raster = _thermal_logo_raster_bytes()
     if not raster:
@@ -463,8 +456,7 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
             try:
                 _send_printer_init(ser)
                 time.sleep(0.2)
-                _send_thermal_logo(ser, baud)
-                # Decode stored thermal text and send line-by-line (safe for cutter buffer).
+                # No image logo — report text header is "RAISE LAB EQUIPMENT" (friability/tapdensity parity).
                 try:
                     text = data.decode("utf-8", errors="replace")
                 except Exception:
@@ -556,7 +548,8 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
     except FileNotFoundError as e:
         return {"success": False, "error": f"Thermal printer port not found: {e.filename or port}", "port": port}
     try:
-        # Format report for thermal printer (32-col TapDensity-compatible)
+        # Format report for thermal printer (32-col TapDensity-compatible).
+        # Header text is RAISE LAB EQUIPMENT — do not raster-print the logo image.
         formatted_text = format_for_thermal_printer(report_data)
         text_body = "\n".join(
             ln for ln in formatted_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -566,7 +559,6 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_thermal_logo(ser, baud)
             _send_text_to_thermal(ser, text_body, baud)
             return {"success": True, "port": port}
         finally:
@@ -699,9 +691,15 @@ def _format_recipe_text(recipe_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
     sample_size = recipe_data.get("sampleSize") or 10
     distance_unit = recipe_data.get("distanceUnit") or "mm"
 
-    lines.append(sep)
-    lines.append("TABLET HARDNESS TESTER - RECIPE" if thermal else "TABLET HARDNESS TESTER - RECIPE".center(width))
-    lines.append(sep)
+    if thermal:
+        lines.append("RAISE LAB EQUIPMENT")
+        lines.append("")
+        lines.append("TABLET HARDNESS TESTER - RECIPE")
+    else:
+        lines.append(sep)
+        lines.append("RAISE LAB EQUIPMENT".center(width))
+        lines.append("TABLET HARDNESS TESTER - RECIPE".center(width))
+        lines.append(sep)
     lines.append("")
 
     factory_settings = recipe_data.get("factorySettings", {}) or {}
@@ -862,7 +860,7 @@ def print_recipe_thermal(recipe_data: Dict[str, Any], printer_port: Optional[str
         try:
             _send_printer_init(ser)
             time.sleep(0.2)
-            _send_thermal_logo(ser, baud)
+            # No image logo — recipe text uses RAISE LAB EQUIPMENT header.
             _send_text_to_thermal(ser, text_body, baud)
             return {"success": True, "port": port}
         finally:
@@ -1342,6 +1340,14 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
     # Test information (match preview)
     product_name = recipe.get("productName") or test_data.get("productName") or "N/A"
     batch_number = recipe.get("batchNumber") or recipe.get("batch") or test_data.get("batchNumber") or test_data.get("batch") or "N/A"
+    ar_no = recipe.get("analysisReportNo") or test_data.get("analysisReportNo")
+    if ar_no in (None, ""):
+        legacy_ar = recipe.get("arNumbers") or test_data.get("arNumbers") or []
+        if isinstance(legacy_ar, (list, tuple)) and legacy_ar:
+            ar_no = legacy_ar[0]
+        elif legacy_ar not in (None, ""):
+            ar_no = legacy_ar
+    ar_display = ar_no if ar_no not in (None, "") else "N/A"
     mode_val = (test_data.get('mode') or 'auto').lower()
     ts_start_raw = test_data.get("testStartTime") or report_data.get("createdAt")
     ts_end_raw = test_data.get("testEndTime") or report_data.get("completedAt") or report_data.get("createdAt")
@@ -1366,6 +1372,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
     if thermal:
         lines.append(f"Product: {product_name}")
         lines.append(f"Batch: {batch_number}")
+        lines.append(f"A.R. No: {ar_display}")
         lines.append(f"Shape: {shape_display}")
         lines.append(f"Hardness Unit: {unit}")
         lines.append(f"Distance Unit: {distance_unit}")
@@ -1384,6 +1391,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
         info_pairs = [
             ("Product", product_name),
             ("Batch", batch_number),
+            ("A.R. No", ar_display),
             ("Shape", shape_display),
             ("Hardness Unit", unit),
             ("Distance Unit", distance_unit),
@@ -1440,10 +1448,30 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
     if not is_quick_test and report_param_cols:
         lines.append("")
         if thermal:
-            lines.append("Tolerances (NLT NOM NMT):")
+            # Clear spaced table (A4 parity) for 32-col thermal: Param | NLT | NOM | NMT | U
+            lines.append("TOLERANCES")
+            lines.append("-" * min(width, 32))
+            # widths sum 26 + 4 single-pipe seps = 30 (<= 32); keep columns aligned.
+            tol_widths_th = [8, 5, 5, 5, 3]
+            header_th = ["Param", "NLT", "NOM", "NMT", "U"]
+            def _join_thermal_tol_row(cells, widths, left_cols=None):
+                left = left_cols or {0, 4}
+                parts = []
+                for i, cell in enumerate(cells):
+                    w = widths[i] if i < len(widths) else 5
+                    s = str(cell if cell is not None else "")
+                    if i in left:
+                        parts.append(s.ljust(w)[:w])
+                    else:
+                        parts.append(s.rjust(w)[:w])
+                return "|".join(parts)
+            lines.append(_join_thermal_tol_row(header_th, tol_widths_th, {0, 1, 2, 3, 4}))
+            lines.append("-" * min(width, 32))
             for label in report_param_cols:
                 pkey = label
                 t = _get_ci(tolerances, pkey) or {}
+                if not isinstance(t, dict):
+                    t = {}
                 nom = _get_ci(params, pkey)
                 if nom is None or nom == "" or (not isinstance(nom, (int, float)) and not isinstance(nom, str)):
                     tol_nom = t.get("nominal") if isinstance(t, dict) else None
@@ -1451,11 +1479,35 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 elif not isinstance(nom, (int, float)) and not isinstance(nom, str):
                     nom = "N/A"
                 weight_unit = recipe.get("weightUnit") or test_data.get("weightUnit") or "gm"
-                u = "mm" if pkey in ("Thickness", "Diameter", "Length", "Width") else (weight_unit if pkey == "Weight" else (unit.split()[0] if unit else "N"))
-                nlt = _non_negative_display(t.get('notLessThan', '--'))
-                nmt = _non_negative_display(t.get('notMoreThan', '--'))
-                nom_str = _non_negative_display(nom)
-                lines.append(f"{label}: {nlt} {nom_str} {nmt} {u}")
+                if pkey in ("Thickness", "Diameter", "Length", "Width"):
+                    u = "mm"
+                elif pkey == "Weight":
+                    u = str(weight_unit or "gm")[:3]
+                else:
+                    ul = str(unit or "N").strip().lower()
+                    if "newton" in ul or ul == "n" or ul.startswith("n "):
+                        u = "N"
+                    elif "kp" in ul:
+                        u = "Kp"
+                    else:
+                        u = str((unit.split()[0] if unit else "N"))[:3]
+                nlt = _format_stat_number(t.get("notLessThan", "--"), 2, 5)
+                nmt = _format_stat_number(t.get("notMoreThan", "--"), 2, 5)
+                nom_str = _format_stat_number(nom, 2, 5)
+                # Keep Param column readable within 8 chars (avoid "Thicknes").
+                _abbr = {
+                    "Thickness": "Thick",
+                    "Diameter": "Diam",
+                    "Hardness": "Hard",
+                    "Weight": "Weight",
+                    "Length": "Length",
+                    "Width": "Width",
+                }
+                param_label = _abbr.get(str(label or ""), str(label or ""))
+                if len(param_label) > 8:
+                    param_label = param_label[:8]
+                lines.append(_join_thermal_tol_row([param_label, nlt, nom_str, nmt, u], tol_widths_th))
+            lines.append("-" * min(width, 32))
             lines.append("")
         else:
             # A4: Table format with ====, ---, and ** separators

@@ -89,6 +89,20 @@ def is_hidden_factory_actor(user: Optional[str], role: Optional[str]) -> bool:
     return _is_suppressed_actor(user, role)
 
 
+def _is_privileged_factory_session_text(details: Optional[str]) -> bool:
+    """True for anonymized factory session start/end/power rows that must never be stored."""
+    d = (details or "").strip().lower()
+    if not d:
+        return False
+    return (
+        "privileged factory session" in d
+        or "factory session started" in d
+        or "factory session ended" in d
+        or "unclean shutdown during factory session" in d
+    )
+
+
+
 _DURABLE_AUDIT_DB = pathlib.Path("/var/lib/kiosk/durable/audit_log.db")
 
 
@@ -572,6 +586,8 @@ def log_structured_event(
         return
     if _is_suppressed_actor(user, role):
         return
+    if _is_privileged_factory_session_text(details):
+        return
     ts = int(timestamp_ms if timestamp_ms is not None else (time.time() * 1000))
     if _should_skip_duplicate(user, action, details, ts):
         return
@@ -996,6 +1012,22 @@ def stage_audit_export_pending(
     }
     _save_audit_export_schedule(state)
 
+
+
+
+def reject_audit_export_pending(export_id: str) -> Optional[Dict[str, Any]]:
+    '''Operator reported USB copy unsuccessful: drop staged pending (no purge).'''
+    want = str(export_id or "").strip()
+    if not want:
+        return None
+    state = _load_audit_export_schedule()
+    staged = state.get("staged") if isinstance(state.get("staged"), dict) else {}
+    if str(staged.get("export_id") or "").strip() != want:
+        return None
+    out = dict(staged)
+    state.pop("staged", None)
+    _save_audit_export_schedule(state)
+    return out
 
 def confirm_audit_export_verified(export_id: str) -> Optional[Dict[str, Any]]:
     """Operator confirmed USB PDF OK: delete only the exported audit entry IDs immediately."""

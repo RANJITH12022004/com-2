@@ -246,27 +246,57 @@ def ensure_pendrive_mounted(device_path: str, timeout_sec: float = 20.0) -> Dict
     """Mount the device if not already mounted. Returns {ok, mountpoint, ...}.
 
     Uses `udisksctl mount -b <dev>`. Requires udisks2 service + user in plugdev.
+    Retries briefly — consecutive audit/report exports often race the prior unmount.
     """
     if not device_path or not device_path.startswith("/dev/"):
         return {"ok": False, "error": "Invalid device path"}
-    existing = _udisksctl_mountpoint_of(device_path)
-    if existing:
-        return {"ok": True, "mountpoint": existing, "already_mounted": True}
-    rc, out, err = _run(["udisksctl", "mount", "-b", device_path], timeout=timeout_sec)
-    text = (out + "\n" + err).strip()
-    if rc == 0:
-        # Output looks like: "Mounted /dev/sdb1 at /media/rle/USB DISK."
-        m = re.search(r"\sat\s+(.+?)\.?\s*$", out or "", flags=re.MULTILINE)
-        mountpoint = m.group(1).strip() if m else _udisksctl_mountpoint_of(device_path)
-        if mountpoint:
-            return {"ok": True, "mountpoint": mountpoint, "already_mounted": False}
-        return {"ok": False, "error": "Mount succeeded but mountpoint not found", "raw": text}
-    # udisksctl reports "Error mounting ... already mounted at ..." with returncode != 0 in some versions
-    if "already mounted" in text.lower():
-        mp = _udisksctl_mountpoint_of(device_path)
-        if mp:
-            return {"ok": True, "mountpoint": mp, "already_mounted": True}
-    return {"ok": False, "error": text or ("udisksctl rc=%s" % rc)}
+    last_error = ""
+    for attempt in range(1, 5):
+        existing = _udisksctl_mountpoint_of(device_path)
+        if existing:
+            try:
+                if pathlib.Path(existing).is_dir() and os.access(existing, os.W_OK | os.X_OK):
+                    return {"ok": True, "mountpoint": existing, "already_mounted": True}
+            except OSError:
+                pass
+            # Stale mount record after a previous export unmounted — fall through and remount.
+        rc, out, err = _run(["udisksctl", "mount", "-b", device_path], timeout=timeout_sec)
+        text = (out + "\n" + err).strip()
+        if rc == 0:
+            # Output looks like: "Mounted /dev/sdb1 at /media/rle/USB DISK."
+            m = re.search(r"\sat\s+(.+?)\.?\s*$", out or "", flags=re.MULTILINE)
+            mountpoint = m.group(1).strip() if m else _udisksctl_mountpoint_of(device_path)
+            if mountpoint:
+                return {"ok": True, "mountpoint": mountpoint, "already_mounted": False, "attempt": attempt}
+            last_error = "Mount succeeded but mountpoint not found"
+        elif "already mounted" in text.lower():
+            mp = _udisksctl_mountpoint_of(device_path)
+            if mp:
+                return {"ok": True, "mountpoint": mp, "already_mounted": True, "attempt": attempt}
+            last_error = text or "already mounted but mountpoint missing"
+        else:
+            last_error = text or ("udisksctl rc=%s" % rc)
+        # Prior export may still be releasing the device — wait and retry.
+        time.sleep(0.35 * attempt)
+    return {"ok": False, "error": last_error or "Could not mount pendrive"}
+
+
+def sync_pendrive_writes(export_dir: Optional[str] = None, device_path: Optional[str] = None) -> Dict[str, Any]:
+    """Flush pending USB writes without unmounting (safe for back-to-back exports)."""
+    detail: Dict[str, Any] = {"synced": False, "dir_fsync": False, "device": device_path or ""}
+    rc_sync, _, _ = _run(["sync"], timeout=20.0)
+    detail["synced"] = (rc_sync == 0)
+    if export_dir:
+        try:
+            dir_fd = os.open(str(export_dir), os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+                detail["dir_fsync"] = True
+            finally:
+                os.close(dir_fd)
+        except OSError as e:
+            detail["dir_fsync_error"] = str(e)
+    return detail
 
 
 def _disk_parent_device(part_device: str) -> Optional[str]:

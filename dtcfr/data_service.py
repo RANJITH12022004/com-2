@@ -388,6 +388,7 @@ _DURABLE_JSON_NAMES = (
     "factorySettings.json",
     "test_run.json",
     "validation_run.json",
+    "userGroups.json",
 )
 _PENDING_PATH = _DURABLE_DIR / "usb_pending.json"
 
@@ -905,12 +906,24 @@ def _report_content_is_aborted(report: Dict[str, Any]) -> bool:
 
 
 def list_reports(filter_type="all", include_pending=False):
-    """List reports, optionally filtered by type."""
+    """List reports, optionally filtered by type. Pending hidden unless unapproved/include_pending."""
     reports = _load_reports_raw()
+    if filter_type == "unapproved":
+        include_pending = True
     if not include_pending:
         reports = [r for r in reports if report_visible_in_list(r)]
-    if filter_type and filter_type != "all":
-        reports = [r for r in reports if r.get("type") == filter_type]
+    if filter_type == "unapproved":
+        def _pending_approval_report(r):
+            if not isinstance(r, dict):
+                return False
+            st = str(r.get("reportApprovalStatus") or "").strip().lower()
+            rt = str(r.get("type") or "").strip().lower()
+            return st == "pending" and rt in ("test", "validation", "calibration")
+
+        reports = [r for r in reports if _pending_approval_report(r)]
+    elif filter_type and filter_type != "all":
+        want = str(filter_type).strip().lower()
+        reports = [r for r in reports if str(r.get("type") or "").strip().lower() == want]
 
     def sort_key(r):
         ts = r.get("createdAt") or r.get("completedAt") or ""
@@ -1601,7 +1614,7 @@ def record_successful_login(username: str) -> Optional[Dict[str, Any]]:
 
 
 def unlock_member(member_id: int) -> Dict[str, Any]:
-    """Reactivate a locked account; admin must then set a temporary password."""
+    """Set member status to active and clear failed login attempts."""
     m = get_member(member_id)
     if not m:
         raise ValueError("Member not found")
@@ -1609,30 +1622,8 @@ def unlock_member(member_id: int) -> Dict[str, Any]:
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
     m["failedAttempts"] = 0
-    # Temp password + mustChangePassword are applied by reset-password after unlock.
     _save_member_record(m)
     return m
-
-
-def apply_admin_temporary_password(member_id: int, new_password: str) -> Dict[str, Any]:
-    """Set an admin temporary password and require the user to change it on next login."""
-    m = get_member(member_id)
-    if not m:
-        raise ValueError("Member not found")
-    if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
-        raise ValueError("The factory user cannot be modified.")
-    pwd = str(new_password or "")
-    if not pwd:
-        raise ValueError("New password is required.")
-    m["password"] = pwd
-    m["passwordLastChangedAt"] = datetime.utcnow().isoformat() + "Z"
-    m["status"] = "active"
-    m["failedAttempts"] = 0
-    m["mustChangePassword"] = True
-    _set_creation_password_commitment(m, pwd)
-    _save_member_record(m)
-    return m
-
 
 
 def disable_member(member_id: int) -> Dict[str, Any]:
@@ -1655,7 +1646,6 @@ def enable_member(member_id: int) -> Dict[str, Any]:
     if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
-    # Temp password + mustChangePassword are applied by reset-password after enable.
     m["failedAttempts"] = 0
     _save_member_record(m)
     return m
@@ -1677,6 +1667,11 @@ def factory_reset() -> Dict[str, Any]:
     _save_json_file(recipes_path, [])
     _save_json_file(reports_path, [])
     _save_json_file(members_path, [])
+    disabled_path = _get_storage_path("disabled_recipes.json")
+    try:
+        _save_json_file(disabled_path, [])
+    except Exception:
+        pass
     n_report_files = 0
     if _reports_dir and _reports_dir.exists():
         for f in list(_reports_dir.iterdir()):
@@ -1720,8 +1715,18 @@ def factory_reset() -> Dict[str, Any]:
                 n_storage_files += 1
             except Exception:
                 pass
-    _clear_durable_json("test_run.json")
-    _clear_durable_json("validation_run.json")
+    # Explicit durable clears so power-cut restore cannot resurrect wiped data.
+    # Keep factorySettings.json.
+    for durable_name in (
+        "reports.json",
+        "recipes.json",
+        "members.json",
+        "userGroups.json",
+        "disabled_recipes.json",
+        "test_run.json",
+        "validation_run.json",
+    ):
+        _clear_durable_json(durable_name)
     report_mirror = _DURABLE_DIR / "reports"
     if report_mirror.is_dir():
         for item in report_mirror.iterdir():
@@ -1730,6 +1735,14 @@ def factory_reset() -> Dict[str, Any]:
                     item.unlink()
             except OSError:
                 pass
+    # Re-write empty lists after durable unlink so the USB mirror ends empty.
+    _save_json_file(recipes_path, [])
+    _save_json_file(reports_path, [])
+    _save_json_file(members_path, [])
+    try:
+        _save_json_file(disabled_path, [])
+    except Exception:
+        pass
     clear_current_user()
     delete_session_power_audit_pending()
     clean_flag = _get_storage_path(_APP_CLEAN_STOP_FLAG)
@@ -1757,6 +1770,26 @@ def factory_reset() -> Dict[str, Any]:
             ug_bak.unlink()
     except Exception:
         pass
+
+    def _reports_still_populated(path: pathlib.Path) -> bool:
+        data = _json_usable(path)
+        return isinstance(data, list) and len(data) > 0
+
+    durable_reports = _DURABLE_DIR / "reports.json"
+    if _reports_still_populated(reports_path) or _reports_still_populated(durable_reports):
+        _save_json_file(reports_path, [])
+        _clear_durable_json("reports.json")
+        _save_json_file(reports_path, [])
+    if _reports_still_populated(reports_path) or _reports_still_populated(durable_reports):
+        raise RuntimeError(
+            "factory_reset failed: reports.json still populated after wipe "
+            "(usb=%s durable=%s)"
+            % (
+                _reports_still_populated(reports_path),
+                _reports_still_populated(durable_reports),
+            )
+        )
+
     return {
         "deleted": {
             "recipes": n_recipes,
@@ -2337,6 +2370,22 @@ def stage_report_export_pending(
     }
     _save_report_export_schedule(state)
 
+
+
+
+def reject_report_export_pending(export_id: str):
+    '''Operator reported USB copy unsuccessful: drop staged pending (no purge).'''
+    want = str(export_id or "").strip()
+    if not want:
+        return None
+    state = _load_report_export_schedule()
+    staged = state.get("staged") if isinstance(state.get("staged"), dict) else {}
+    if str(staged.get("export_id") or "").strip() != want:
+        return None
+    out = dict(staged)
+    state.pop("staged", None)
+    _save_report_export_schedule(state)
+    return out
 
 def confirm_report_export_verified(
     export_id: str,

@@ -333,6 +333,13 @@ def _wrong_password_audit_details(member, username, attempt, maximum):
     return detail
 
 
+def _attempted_login_actor(member=None, username="") -> dict:
+    """Actor columns for pre-session login denials (no current_user yet)."""
+    member = member if isinstance(member, dict) else {}
+    un = str(member.get("username") or username or "").strip() or "--"
+    role = str(member.get("role") or "").strip() or "--"
+    name = str(member.get("name") or un).strip() or un
+    return {"user": un, "role": role, "name": name}
 
 
 POWER_INTERRUPTION_REMARKS = "power interruption"
@@ -706,9 +713,9 @@ def _audit_power_interruption_logout(user_info: dict, request_source: str = "sys
     role = (user_info.get("role") or "").strip()
     audit_time = _audit_time_fields()
     if audit_service.is_hidden_factory_actor(un, role):
-        details = "Privileged factory session was active when power was interrupted or the system restarted."
-        actor_user, actor_role = "--", "--"
-    elif un:
+        # Factory privileged sessions must never appear in audit trails.
+        return
+    if un:
         details = "User logged out due to {}: {}".format(POWER_INTERRUPTION_REMARKS, un)
         actor_user, actor_role = un, (role or "--")
         if audit_service.is_hidden_factory_actor(actor_user, actor_role):
@@ -1436,10 +1443,15 @@ def _member_permission_card_set(member: dict) -> set:
 
 
 def _permission_card_labels(keys) -> list:
+    """Map permission-card keys to UI labels for audit details.
+
+    Prefer rbac_service.PERMISSION_CARD_LABELS; never raise if the map is missing.
+    """
+    labels = getattr(rbac_service, "PERMISSION_CARD_LABELS", None) or {}
     ordered = []
     for key in rbac_service.PERMISSION_CARD_KEYS:
         if key in keys:
-            ordered.append(PERMISSION_CARD_LABELS.get(key, key))
+            ordered.append(labels.get(key, key))
     return ordered
 
 
@@ -2136,6 +2148,28 @@ def get_recipes():
         return jsonify({"error": str(e)}), 500
 
 
+def _recipe_display_name(recipe) -> str:
+    return str((recipe or {}).get("productName") or (recipe or {}).get("name") or "").strip()
+
+
+def _recipe_name_conflict(processed, exclude_id=None):
+    """Return a Flask error response when another active recipe already uses this name."""
+    name = _recipe_display_name(processed).lower()
+    if not name:
+        return jsonify({"error": "Recipe name is required."}), 400
+    skip = data_service._norm_recipe_id(exclude_id)
+    for existing in data_service.list_recipes(status="active") or []:
+        if str((existing or {}).get("status") or "active").strip().lower() == "disabled":
+            continue
+        if skip is not None and data_service._norm_recipe_id(existing.get("id")) == skip:
+            continue
+        if _recipe_display_name(existing).lower() == name:
+            return jsonify({
+                "error": "A recipe with this name is already saved.",
+            }), 409
+    return None
+
+
 @app.route("/api/data/recipes", methods=["POST"])
 def create_recipe():
     try:
@@ -2155,6 +2189,9 @@ def create_recipe():
         tok_err, via_token = _apply_recipe_approval_verify_token(processed, remarks)
         if tok_err:
             return jsonify({"error": tok_err}), 401
+        conflict = _recipe_name_conflict(processed)
+        if conflict is not None:
+            return conflict
         recipe_id = data_service.save_recipe(processed)
         rlabel = processed.get("name") or processed.get("productName") or ""
         rd = "Recipe created: {}".format(rlabel or ("id {}".format(recipe_id)))
@@ -2233,6 +2270,9 @@ def update_recipe(recipe_id):
         tok_err, via_token = _apply_recipe_approval_verify_token(processed, remarks)
         if tok_err:
             return jsonify({"error": tok_err}), 401
+        conflict = _recipe_name_conflict(processed, exclude_id=recipe_id)
+        if conflict is not None:
+            return conflict
         data_service.save_recipe(processed)
         rlabel = processed.get("name") or processed.get("productName") or ""
         rd = "Recipe id {}".format(recipe_id)
@@ -2497,7 +2537,7 @@ def _audit_report_created(report_id, enriched):
     details = _format_report_audit_details(report_id, enriched)
     approval_st = str(enriched.get("reportApprovalStatus") or "").strip().lower()
     if approval_st == "pending":
-        details = "{} | awaiting approval (not listed until approved)".format(details)
+        details = "{} | awaiting approval (listed under Unapproved)".format(details)
     elif approval_st == "aborted":
         details = "{} | aborted".format(details)
     rtype = (enriched.get("type") or "").strip().lower()
@@ -2794,6 +2834,11 @@ def discard_pending_report(report_id):
                 ["quick-test", "recipe-test", "reports-view"],
                 "Forbidden.",
             )
+        elif rtype == "calibration":
+            gate = _require_any_session_internal(
+                ["calibration-menu", "reports-view"],
+                "Forbidden.",
+            )
         else:
             gate = _require_session_internal("reports-view", "Forbidden.")
         if gate:
@@ -3076,7 +3121,6 @@ def delete_member(member_id):
                 "disabledByRole": disabler_role,
             },
         )
-        _audit(disabler_username, disabler_role, "User disabled", detail)
         return jsonify({"success": True, "member": member}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -3182,7 +3226,6 @@ def unlock_member_route(member_id):
                 "passwordResetRequired": True,
             },
         )
-        _audit(actor.get("user"), actor.get("role"), "User unlocked", detail)
         safe = data_service.sanitize_member_for_client(member) or dict(member)
         return jsonify({"success": True, "member": safe}), 200
     except ValueError as e:
@@ -3296,7 +3339,6 @@ def enable_member_route(member_id):
                 "enabledByRole": actor.get("role"),
             },
         )
-        _audit(actor.get("user"), actor.get("role"), "User enabled", detail)
         safe = data_service.sanitize_member_for_client(member) or dict(member)
         return jsonify({"success": True, "member": safe}), 200
     except ValueError as e:
@@ -3502,12 +3544,31 @@ def factory_reset():
         result = data_service.factory_reset()
         data_service.touch_app_clean_stop_flag()
 
-        audit_removed = audit_service.clear_all_entries()
+        audit_db_dirs = []
+        try:
+            audit_db_dirs = [pathlib.Path(p) for p in (result.get("auditDbDirs") or [])]
+        except Exception:
+            audit_db_dirs = []
+        if not audit_db_dirs:
+            try:
+                audit_db_dirs = list(data_service.all_known_audit_db_dirs())
+            except Exception:
+                audit_db_dirs = [AUDIT_DB_DIR]
+
+        audit_removed = audit_service.clear_all_entries(extra_db_dirs=audit_db_dirs)
         audit_remaining = audit_service.entry_count()
         if audit_remaining > 0:
-            audit_removed += audit_service.clear_all_entries()
+            audit_removed += audit_service.clear_all_entries(extra_db_dirs=audit_db_dirs)
             audit_remaining = audit_service.entry_count()
 
+        # Clear datetime on every known storage root (USB + SD), not only active path.
+        for storage_dir in data_service.all_known_storage_dirs():
+            dt_path = storage_dir / "datetime.json"
+            if dt_path.exists():
+                try:
+                    dt_path.unlink()
+                except Exception:
+                    pass
         if DATETIME_STORAGE.exists():
             try:
                 DATETIME_STORAGE.unlink()
@@ -3531,6 +3592,24 @@ def factory_reset():
             except Exception:
                 app.logger.exception("Factory reset: second members wipe failed")
 
+        # Re-check reports cannot be resurrected from SD mirror after USB wipe.
+        leftover_reports = 0
+        try:
+            leftover_reports = len(data_service._load_reports_raw() or [])
+            if leftover_reports > 0:
+                app.logger.error(
+                    "Factory reset: %s report(s) still present after wipe — forcing empty on all roots",
+                    leftover_reports,
+                )
+                for storage_dir in data_service.all_known_storage_dirs():
+                    try:
+                        data_service._save_json_file(storage_dir / "reports.json", [], backup=False)
+                    except Exception:
+                        pass
+                leftover_reports = len(data_service._load_reports_raw() or [])
+        except Exception:
+            app.logger.exception("Factory reset: leftover reports verification failed")
+
         return jsonify({
             "success": True,
             "deleted": result["deleted"],
@@ -3540,7 +3619,10 @@ def factory_reset():
             "biometricTemplatesRemaining": biometric_remaining,
             "biometricClearError": biometric_error,
             "membersRemaining": len(leftover_members),
+            "reportsRemaining": leftover_reports,
             "requiresLogin": True,
+            "settings": result.get("factorySettings") or {},
+            "preservedFactorySettings": bool(result.get("preservedFactorySettings")),
         }), 200
     except Exception as e:
         app.logger.exception("Error during factory reset")
@@ -3595,6 +3677,10 @@ def login():
                     after={"username": user.get("username"), "role": user.get("role")},
                 )
                 return jsonify({"success": True, "user": data_service.sanitize_member_for_client(user) or user}), 200
+            _fac = _attempted_login_actor(
+                {"username": username or data_service.FACTORY_USERNAME, "role": "Factory", "name": "Factory"},
+                username or data_service.FACTORY_USERNAME,
+            )
             _audit_event(
                 action="Login",
                 outcome="denied",
@@ -3604,6 +3690,9 @@ def login():
                     username or data_service.FACTORY_USERNAME
                 ),
                 target_user=username or data_service.FACTORY_USERNAME,
+                actor_user=_fac["user"],
+                actor_role=_fac["role"],
+                actor_name=_fac["name"],
             )
             return jsonify({"error": "Invalid username or password"}), 401
 
@@ -3611,6 +3700,7 @@ def login():
         member = data_service.get_member_by_username(username)
         if member:
             status = str(member.get("status") or "active").strip().lower()
+            attempted = _attempted_login_actor(member, username)
             if status == "locked":
                 _audit_event(
                     action="Login",
@@ -3619,6 +3709,9 @@ def login():
                     entity_name="password",
                     details=_locked_login_audit_details(member, username),
                     target_user=username,
+                    actor_user=attempted["user"],
+                    actor_role=attempted["role"],
+                    actor_name=attempted["name"],
                 )
                 return jsonify({"error": "Account locked. Contact admin."}), 403
             if status == "disabled":
@@ -3629,6 +3722,9 @@ def login():
                     entity_name="password",
                     details=_disabled_login_audit_details(member, username),
                     target_user=username,
+                    actor_user=attempted["user"],
+                    actor_role=attempted["role"],
+                    actor_name=attempted["name"],
                 )
                 return jsonify({"error": "Account disabled by admin."}), 403
 
@@ -3637,6 +3733,7 @@ def login():
         if user:
             member = data_service.get_member_by_username(username)
             if member:
+                attempted = _attempted_login_actor(member, username)
                 if bool(member.get("mustChangePassword")):
                     _audit_event(
                         action="Login",
@@ -3645,6 +3742,9 @@ def login():
                         entity_name="password",
                         details="Mandatory password reset required before login",
                         target_user=username,
+                        actor_user=attempted["user"],
+                        actor_role=attempted["role"],
+                        actor_name=attempted["name"],
                     )
                     return jsonify(
                         {
@@ -3662,6 +3762,9 @@ def login():
                         entity_name="password",
                         details="Password expired - reset required",
                         target_user=username,
+                        actor_user=attempted["user"],
+                        actor_role=attempted["role"],
+                        actor_name=attempted["name"],
                         extra={"passwordExpiry": expiry},
                     )
                     return jsonify({
@@ -3697,6 +3800,7 @@ def login():
             maximum = data_service.MAX_FAILED_LOGIN_ATTEMPTS
             remaining = max(0, maximum - fa)
             details = _wrong_password_audit_details(updated, username, fa, maximum)
+            attempted = _attempted_login_actor(updated, username)
             _audit_event(
                 action="Login",
                 outcome="denied",
@@ -3704,6 +3808,9 @@ def login():
                 entity_name="password",
                 details=details,
                 target_user=updated.get("username") or username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
                 extra={
                     "failedAttempts": fa,
                     "maximumAttempts": maximum,
@@ -3721,6 +3828,7 @@ def login():
                 "remainingAttempts": remaining
             }), 401
         if username:
+            attempted = _attempted_login_actor(None, username)
             _audit_event(
                 action="Login",
                 outcome="denied",
@@ -3728,6 +3836,9 @@ def login():
                 entity_name="password",
                 details="Unknown user ID {} entered invalid login credentials; attempt not counted".format(username),
                 target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
             )
         return jsonify({"error": "Invalid username or password"}), 401
     except OSError as e:
@@ -3781,7 +3892,15 @@ def password_expired_reset():
         updated_member = data_service.set_member_password(int(member.get("id")), new_password)
         data_service.clear_mandatory_password_reset_flags(int(member.get("id")))
         updated_member = data_service.get_member(int(member.get("id"))) or updated_member
-        data_service.record_successful_login(username)
+        # Expired reset also requires a fresh login with the new password.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         safe_member = data_service.sanitize_member_for_client(updated_member) or dict(updated_member)
         _audit_event(
             action="Password reset",
@@ -3829,14 +3948,20 @@ def mandatory_password_reset():
                 {"ok": False, "error": "New password must be different from the temporary password set by an administrator."}
             ), 400
         data_service.complete_mandatory_password_reset(username, new_password)
-        data_service.record_successful_login(username)
+        # Do not open a session here — UI must force a fresh login with the new password.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         refreshed = data_service.get_member(int(member.get("id")))
         user = dict(refreshed) if refreshed else dict(auth_user)
         user.pop("password", None)
         user.pop("creationPasswordSalt", None)
         user.pop("creationPasswordHash", None)
-        data_service.save_current_user(user)
-        data_service.write_session_power_audit_pending(user)
         safe_user = data_service.sanitize_member_for_client(user) or user
         _audit_event(
             action="Password reset",
@@ -3847,7 +3972,7 @@ def mandatory_password_reset():
             details="Mandatory password reset completed",
             target_user=member.get("username") or "",
         )
-        return jsonify({"ok": True, "user": safe_user}), 200
+        return jsonify({"ok": True, "user": safe_user, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -3882,6 +4007,7 @@ def login_biometric():
 
         username = member.get("username") or ""
         status = str(member.get("status") or "active").strip().lower()
+        attempted = _attempted_login_actor(member, username)
         if status == "locked":
             _audit_event(
                 action="Biometric login",
@@ -3890,6 +4016,9 @@ def login_biometric():
                 entity_name="biometric",
                 details=_locked_login_audit_details(member, username),
                 target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
                 extra={"templateId": template_id},
             )
             return jsonify({"error": "Account locked. Contact admin."}), 403
@@ -3901,12 +4030,26 @@ def login_biometric():
                 entity_name="biometric",
                 details=_disabled_login_audit_details(member, username),
                 target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
                 extra={"templateId": template_id},
             )
             return jsonify({"error": "Account disabled by admin."}), 403
 
         if not bool(member.get("biometricEnabled", True)):
-            _audit_event(action="Biometric login", outcome="denied", entity_type="session", entity_name="biometric", details="Biometric disabled for member", target_user=username, extra={"templateId": template_id})
+            _audit_event(
+                action="Biometric login",
+                outcome="denied",
+                entity_type="session",
+                entity_name="biometric",
+                details="Biometric disabled for member",
+                target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
+                extra={"templateId": template_id},
+            )
             return jsonify({"error": "Biometric login is disabled for this account"}), 403
 
         if bool(member.get("mustChangePassword")):
@@ -3917,6 +4060,9 @@ def login_biometric():
                 entity_name="biometric",
                 details="Mandatory password reset required before login",
                 target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
                 extra={"templateId": template_id},
             )
             return jsonify(
@@ -3936,6 +4082,9 @@ def login_biometric():
                 entity_name="biometric",
                 details="Password expired - reset required",
                 target_user=username,
+                actor_user=attempted["user"],
+                actor_role=attempted["role"],
+                actor_name=attempted["name"],
                 extra={"templateId": template_id, "passwordExpiry": expiry},
             )
             return jsonify({
@@ -3990,28 +4139,7 @@ def _audit_session_logout(user, reason, *, request_source=None):
         last_map[key] = now_ms
         app._last_power_interrupt_logout_ms = last_map
     if audit_service.is_hidden_factory_actor(un, role):
-        audit_time = _audit_time_fields()
-        if reason == "power_interruption":
-            details = (
-                "Privileged factory session was active when power was interrupted "
-                "or the browser session was refreshed."
-            )
-        else:
-            details = "Privileged factory session ended"
-        audit_service.log_structured_event(
-            user="--",
-            role="--",
-            action="Power interruption logout" if reason == "power_interruption" else "Logout",
-            outcome="success",
-            entity_type="session",
-            entity_name="logout",
-            details=details,
-            event_type="compliance",
-            reason=POWER_INTERRUPTION_REMARKS if reason == "power_interruption" else "",
-            request_source=src,
-            timestamp_ms=audit_time.get("timestamp_ms"),
-            date_time=audit_time.get("date_time"),
-        )
+        # Factory privileged sessions must never appear in audit trails.
         return
     if reason == "inactivity":
         fs = data_service.get_factory_settings() or {}
@@ -4201,6 +4329,23 @@ def approval_verify():
             eligible = _approval_verifier_eligible_for_recipe_disable(verifier)
         elif purpose == "export":
             eligible = _approval_verifier_eligible_for_export(verifier)
+            # Same person who is exporting cannot approve their own export (friability parity).
+            if eligible:
+                cur = data_service.get_current_user() or {}
+                exporter_un = _norm_username(cur.get("username") or cur.get("name"))
+                verifier_un = _norm_username(verifier.get("username") or username)
+                if exporter_un and verifier_un and exporter_un == verifier_un:
+                    _audit_self_approval_rejected(
+                        "export",
+                        verifier,
+                        entity_type="export",
+                        entity_name="USB export",
+                        extra={"method": method},
+                    )
+                    return jsonify({
+                        "ok": False,
+                        "error": "You cannot approve your own export. Another user with export approval permission must verify.",
+                    }), 403
         elif purpose == "calibration":
             eligible = _approval_verifier_eligible_for_calibration_start(verifier)
         else:
@@ -4390,7 +4535,9 @@ def _require_export_usb_and_verification_json():
     """Return (error_response_or_None, export_approval_verifier_payload_or_None).
 
     Consumes the export approval token (non-factory) and returns the verifier so
-    export audit rows can record who approved.
+    export audit rows can record who approved. Same-person export approval is blocked
+    (leaktest/friability parity): initiator needs export-usb; a different user with
+    export-approve must verify.
     """
     cur = data_service.get_current_user()
     if not cur:
@@ -4412,6 +4559,25 @@ def _require_export_usb_and_verification_json():
         verified, verify_err = _consume_approval_verify_token("export")
         if verify_err:
             return (jsonify({"success": False, "error": verify_err}), 401), None
+        # Same person who is exporting cannot approve their own export.
+        exporter_un = _norm_username(cur.get("username") or cur.get("name"))
+        verifier_un = _norm_username((verified or {}).get("username") or (verified or {}).get("name"))
+        if exporter_un and verifier_un and exporter_un == verifier_un:
+            _audit_self_approval_rejected(
+                "export",
+                verified,
+                entity_type="export",
+                entity_name="USB export",
+            )
+            return (
+                jsonify(
+                    {
+                        "success": False,
+                        "error": "You cannot approve your own export. Another user with export approval permission must verify.",
+                    }
+                ),
+                403,
+            ), None
         verifier = verified
     return None, verifier
 
@@ -4449,8 +4615,12 @@ def _format_export_approved_by_clause(verifier, cur=None):
     return "approved by {}".format(name if name != "--" else username)
 
 
-def _audit_export_action(action, base_details, cur, verifier):
-    """Write export audit with exporter as actor and approver named in details."""
+def _audit_export_action(action, base_details, cur, verifier, *, outcome="success"):
+    """Write export audit with exporter as actor and approver named in details.
+
+    ``outcome`` must be ``success`` or ``failed`` so Audit Trails show pass/fail
+    correctly (legacy ``_audit`` always stored success).
+    """
     cur = cur or data_service.get_current_user() or {}
     ex_u, ex_n, ex_r = _export_actor_labels(cur)
     ap_u, ap_n, ap_r = _export_approved_by_from_verifier(verifier, cur=cur)
@@ -4461,15 +4631,116 @@ def _audit_export_action(action, base_details, cur, verifier):
         ap_n,
         ap_u,
     )
-    _audit(ex_u if ex_u != "--" else None, ex_r if ex_r != "--" else None, action, detail)
-    # Dedicated row so the approver appears in the User column as well.
-    if ap_u != "--" or ap_n != "--":
-        _audit(
-            ap_u if ap_u != "--" else ap_n,
-            ap_r if ap_r != "--" else None,
-            "Export approved",
-            "{} | {}".format(action, detail),
+    outcome_norm = str(outcome or "success").strip().lower() or "success"
+    if outcome_norm not in ("success", "failed", "denied"):
+        outcome_norm = "success"
+    _audit_event(
+        action=action,
+        outcome=outcome_norm,
+        entity_type="export",
+        entity_name=action,
+        details=detail,
+        actor_user=ex_u if ex_u != "--" else None,
+        actor_role=ex_r if ex_r != "--" else None,
+        actor_name=ex_n if ex_n != "--" else None,
+    )
+    # Dedicated row so the approver appears in the User column (success only).
+    if outcome_norm == "success" and (ap_u != "--" or ap_n != "--"):
+        _audit_event(
+            action="Export approved",
+            outcome="success",
+            entity_type="export",
+            entity_name=action,
+            details="{} | {}".format(action, detail),
+            actor_user=ap_u if ap_u != "--" else ap_n,
+            actor_role=ap_r if ap_r != "--" else None,
+            actor_name=ap_n if ap_n != "--" else None,
         )
+
+
+def _audit_error_from_response(resp) -> str:
+    try:
+        if resp is not None:
+            data = resp.get_json(silent=True) or {}
+            return str(data.get("error") or data.get("message") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _audit_report_ids_label(report_ids) -> str:
+    out = []
+    for rid in report_ids or []:
+        try:
+            out.append(str(int(rid)))
+        except (TypeError, ValueError):
+            continue
+    return ", ".join(out)
+
+
+def _export_failure_audit_detail(reason) -> str:
+    """Prefer a clear operator-facing failure line for audit trails."""
+    raw = str(reason or "").strip()
+    if not raw:
+        return _friendly_export_error("export failed")
+    low = raw.lower()
+    if (
+        "cannot approve" in low
+        or "must be approved" in low
+        or "forbidden" in low
+        or "unauthorized" in low
+        or "no report" in low
+        or "format the pendrive" in low
+        or "no external pendrive" in low
+        or "multiple pendrives" in low
+        or "pendrive is full" in low
+        or "could not access the pendrive" in low
+        or "operator reported" in low
+    ):
+        return raw
+    return _friendly_export_error(raw)
+
+
+def _log_reports_export_failure(cur, verifier, reason, report_ids=None, extra=None) -> None:
+    detail = _export_failure_audit_detail(reason)
+    label = _audit_report_ids_label(report_ids)
+    if label:
+        detail = "{} | report ids: {}".format(detail, label)
+    fail_extra = dict(extra or {})
+    if label:
+        fail_extra["reportIds"] = label
+    raw = str(reason or "").strip()
+    if raw and raw not in detail:
+        fail_extra["rawError"] = raw[:500]
+    _audit_export_action(
+        "Reports export failed",
+        detail,
+        cur,
+        None,
+        outcome="failed",
+    )
+
+
+def _log_audit_export_failure(cur, verifier, reason, extra=None) -> None:
+    detail = _export_failure_audit_detail(reason)
+    raw = str(reason or "").strip()
+    if raw and raw not in detail:
+        detail = "{} | {}".format(detail, raw[:200])
+    _audit_export_action(
+        "Audit trail export failed",
+        detail,
+        cur,
+        None,
+        outcome="failed",
+    )
+
+
+def _usb_export_pdf_basename(product, report_id, created_at) -> str:
+    """Short FAT-safe PDF name — long product/ISO stamps cause intermittent VFAT write failures."""
+    safe_name = "".join(c for c in str(product or "") if c.isalnum() or c in "-_") or "report"
+    safe_name = safe_name[:40]
+    safe_ts = "".join(c for c in str(created_at or "") if c.isalnum() or c in "-_")[:20] or "ts"
+    return "{}_{}_{}.pdf".format(safe_name, report_id, safe_ts)
 
 
 @app.route("/api/data/audit-log", methods=["GET"])
@@ -4695,6 +4966,12 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     outcome = str(entry.get("outcome") or "").strip().lower()
     details = str(entry.get("details") or "").strip().lower()
     if action == "Login" and "invalid username" in details:
+        return True
+    if "privileged factory session" in details:
+        return True
+    if "factory session started" in details or "factory session ended" in details:
+        return True
+    if "unclean shutdown during factory session" in details:
         return True
     return False
 
@@ -4960,21 +5237,32 @@ def reports_export_stage():
 def export_audit_trails():
     """Export filtered audit entries as a write-protected PDF on the external pendrive.
 
-    Restricted to factory/admin roles. The PDF is the read-only "preview" format that
-    replaces the previous JSON dump (which was editable).
+    Success audit is written only after the operator verifies the USB copy
+    (``/api/audit/export/confirm``). Failures are audited immediately.
     """
     mounted_now = None
+    cur = None
+    export_verifier = None
     try:
         gate, export_verifier = _require_export_usb_and_verification_json()
+        cur = data_service.get_current_user()
         if gate is not None:
+            err_msg = _audit_error_from_response(gate[0]) or "Export approval or permission denied"
+            if "cannot approve your own export" not in err_msg.lower():
+                _log_audit_export_failure(cur, export_verifier, err_msg)
             return gate
         audit_gate = _require_session_internal(
             "audit-view",
             "Forbidden. You do not have permission to export audit trails.",
         )
         if audit_gate:
+            _log_audit_export_failure(
+                cur,
+                export_verifier,
+                _audit_error_from_response(audit_gate[0])
+                or "Forbidden. You do not have permission to export audit trails.",
+            )
             return audit_gate
-        cur = data_service.get_current_user()
 
         data = request.get_json(force=True, silent=True) or {}
         filters_in = data.get("filters") or {}
@@ -5006,10 +5294,16 @@ def export_audit_trails():
 
         export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, export_path)
         if err == "MULTIPLE_PENDRIVES":
+            _log_audit_export_failure(cur, export_verifier, "Multiple pendrives detected. Choose one.")
             return jsonify({"success": False, "error": "Multiple pendrives detected. Choose one.", "devices": devices, "code": "MULTIPLE_PENDRIVES"}), 409
         if err:
-            return jsonify({"success": False, "error": err, "devices": devices}), 400
-        export_dir.mkdir(parents=True, exist_ok=True)
+            _log_audit_export_failure(cur, export_verifier, err)
+            return jsonify({"success": False, "error": _friendly_export_error(err), "devices": devices}), 400
+        try:
+            export_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as oe:
+            _log_audit_export_failure(cur, export_verifier, oe)
+            return jsonify({"success": False, "error": _friendly_export_error(oe)}), 500
 
         entries = _prepare_audit_entries_for_display(audit_service.list_entries(filters))
         try:
@@ -5019,7 +5313,11 @@ def export_audit_trails():
         html = _build_audit_trail_html(entries, filters, factory)
         timestamp = time.strftime("%Y-%m-%d_%H%M%S", time.localtime())
         out_path = export_dir / "audit_trail_{}.pdf".format(timestamp)
-        pdf_generator.render_html_to_pdf(html, out_path)
+        try:
+            pdf_generator.render_html_to_pdf(html, out_path)
+        except Exception as render_err:
+            _log_audit_export_failure(cur, export_verifier, render_err)
+            return jsonify({"success": False, "error": _friendly_export_error(render_err)}), 500
         # Make the file read-only on the filesystem if the target FS supports it.
         # vfat ignores chmod, but ext4 / exfat-utils etc. will keep it.
         try:
@@ -5027,10 +5325,11 @@ def export_audit_trails():
         except OSError:
             pass
 
-        unmount_detail = None
-        if mounted_now and not export_path:
-            power_off = bool(data.get("power_off") or False)
-            unmount_detail = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=power_off)
+        power_off = bool(data.get("power_off") or False)
+        unmount_detail = _finalize_usb_export(
+            export_dir, mounted_now, export_path=export_path, power_off=power_off
+        )
+        mounted_now = None
 
         batch_id = (data.get("batch_id") or data.get("batchId") or data.get("export_id") or "").strip()
         ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
@@ -5040,6 +5339,7 @@ def export_audit_trails():
             batch = audit_service.stage_audit_export(entry_ids, exporter, ap_u or "", filters=filters)
             batch_id = str(batch.get("id") or "")
         # Do not confirm yet — operator must verify USB via /api/audit/export/confirm
+        # Success audit is deferred until that verify (leaktest/friability parity).
         try:
             batches = audit_service.read_audit_export_schedule()
             for b in batches:
@@ -5051,12 +5351,6 @@ def export_audit_trails():
             audit_service.write_audit_export_schedule(batches)
         except Exception:
             app.logger.exception("Failed attaching pdfPath to staged audit export")
-        _audit_export_action(
-            "Audit trail exported",
-            "pdf {} | entries {} | awaiting USB verify | export_id={}".format(out_path, len(entries), batch_id),
-            cur,
-            export_verifier,
-        )
         return jsonify({
             "success": True,
             "path": str(out_path),
@@ -5071,12 +5365,15 @@ def export_audit_trails():
             "approvedBy": ap_u,
         }), 200
     except Exception as e:
-        if mounted_now:
-            try:
-                usb_export.sync_and_unmount_pendrive(mounted_now, power_off=False)
-            except Exception:
-                pass
+        try:
+            _finalize_usb_export(None, mounted_now, export_path=None, power_off=False)
+        except Exception:
+            pass
         app.logger.exception("Error exporting audit trails")
+        try:
+            _log_audit_export_failure(cur or data_service.get_current_user(), export_verifier, e)
+        except Exception:
+            app.logger.exception("Failed to write audit-trail export failure audit row")
         return jsonify({"success": False, "error": _friendly_export_error(e)}), 500
 
 
@@ -5108,11 +5405,10 @@ def confirm_audit_export():
                 except Exception:
                     app.logger.exception("Failed rejecting audit export staging")
             try:
-                _audit_export_action(
-                    "Audit trail export failed",
-                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
+                _log_audit_export_failure(
                     cur,
                     None,
+                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
                 )
             except Exception:
                 app.logger.exception("Failed writing audit export failure row")
@@ -5136,6 +5432,7 @@ def confirm_audit_export():
                 "Audit trail export successful | {} entries scheduled for removal after 24 hours".format(n_entries),
                 cur,
                 None,
+                outcome="success",
             )
         except Exception:
             app.logger.exception("Failed writing audit export completed row")
@@ -5175,11 +5472,10 @@ def confirm_report_export():
                 except Exception:
                     app.logger.exception("Failed rejecting report export staging")
             try:
-                _audit_export_action(
-                    "Reports export failed",
-                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
+                _log_reports_export_failure(
                     cur,
                     None,
+                    "Operator reported USB export unsuccessful | export_id={}".format(export_id or ""),
                 )
             except Exception:
                 app.logger.exception("Failed writing report export failure row")
@@ -5199,6 +5495,7 @@ def confirm_report_export():
                 "Report export successful | {} report(s) scheduled for removal after 24 hours".format(n_reports),
                 cur,
                 None,
+                outcome="success",
             )
         except Exception:
             app.logger.exception("Failed writing report export completed row")
@@ -5329,6 +5626,7 @@ def export_recipes():
       export_path:  "/abs/path"          (optional; override for dev)
     """
     mounted_now = None
+    export_dir = None
     try:
         data = request.get_json(force=True, silent=True) or {}
         gate, export_verifier = _require_export_usb_and_verification_json()
@@ -5400,10 +5698,11 @@ def export_recipes():
             cur,
             export_verifier,
         )
-        unmount_detail = None
-        if mounted_now and not requested_export_path:
-            power_off = bool(data.get("power_off") or False)
-            unmount_detail = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=power_off)
+        power_off = bool(data.get("power_off") or False)
+        unmount_detail = _finalize_usb_export(
+            export_dir, mounted_now, export_path=requested_export_path, power_off=power_off
+        )
+        mounted_now = None
 
         return jsonify({
             "success": True,
@@ -5414,9 +5713,9 @@ def export_recipes():
             "device_path": device_path or (devices[0]["path"] if len(devices) == 1 else None),
         }), 200
     except Exception as e:
-        if mounted_now:
+        if export_dir is not None or mounted_now:
             try:
-                usb_export.sync_and_unmount_pendrive(mounted_now, power_off=False)
+                _finalize_usb_export(export_dir, mounted_now, export_path=None, power_off=False)
             except Exception:
                 pass
         app.logger.exception("Error exporting recipes")
@@ -5532,7 +5831,7 @@ def _friendly_export_error(exc_or_msg):
     and the kernel block layer. Their raw messages (dbus warnings, polkit codes,
     SCSI I/O errors, FAT short-name issues, ...) are useless to operators. Almost
     every recoverable failure on this hardware is resolved by re-formatting the
-    pendrive cleanly, so we surface a single instruction.
+    pendrive cleanly, so we surface a single instruction when no better match exists.
     """
     text = (str(exc_or_msg) if exc_or_msg is not None else "").lower()
     if "no external pendrive" in text or "not detected" in text:
@@ -5543,6 +5842,16 @@ def _friendly_export_error(exc_or_msg):
         return "Could not access the pendrive. Reconnect it and try again."
     if "no space left" in text or "disk full" in text:
         return "Pendrive is full. Free space or use a different pendrive."
+    if "cannot approve your own export" in text or "own export" in text:
+        return "You cannot approve your own export. Another user with export approval permission must verify."
+    if "must be approved" in text or "before print or export" in text or "before export" in text:
+        return "This report must be approved before export."
+    if "no report ids" in text:
+        return "No reports selected to export."
+    if "unauthorized" in text:
+        return "Unauthorized"
+    if "forbidden" in text or "not permitted" in text:
+        return "Forbidden. Export to USB is not permitted for this account."
     return "Failed to export. Please format the pendrive (FAT32 or exFAT) and try again."
 
 
@@ -5579,16 +5888,25 @@ def _resolve_export_destination(device_path, requested_export_path):
     """Pick the destination directory on the external pendrive.
 
     Returns (pathlib.Path | None, error_str, devices_list, mounted_now_device_path | None).
-    The caller may unmount mounted_now_device_path after writing.
+    Always (re)ensures a writable mount — consecutive audit/report exports previously
+    raced a prior unmount and failed vice-versa on the same stick.
     """
     if requested_export_path:
         # Caller forced a path (typically used by dev). No mount magic.
         return pathlib.Path(requested_export_path), None, [], None
     devices = usb_export.list_external_pendrives()
     if not devices:
+        # Brief settle after previous export unmount / kernel rescan.
+        time.sleep(0.4)
+        devices = usb_export.list_external_pendrives()
+    if not devices:
         return None, "No external pendrive detected. Please connect a USB pendrive and try again.", [], None
     if device_path:
         match = next((d for d in devices if d.get("path") == device_path), None)
+        if not match:
+            time.sleep(0.4)
+            devices = usb_export.list_external_pendrives()
+            match = next((d for d in devices if d.get("path") == device_path), None)
         if not match:
             return None, "Selected pendrive '{}' is no longer connected.".format(device_path), devices, None
         chosen = match
@@ -5596,20 +5914,49 @@ def _resolve_export_destination(device_path, requested_export_path):
         chosen = devices[0]
     else:
         return None, "MULTIPLE_PENDRIVES", devices, None
-    mounted_now = None
-    if not chosen.get("mounted") or not chosen.get("mountpoint"):
-        mount_res = usb_export.ensure_pendrive_mounted(chosen["path"])
-        if not mount_res.get("ok"):
-            return None, "Could not mount {}: {}".format(chosen["path"], mount_res.get("error") or "unknown"), devices, None
-        chosen["mountpoint"] = mount_res.get("mountpoint")
-        if not mount_res.get("already_mounted"):
-            mounted_now = chosen["path"]
+    mount_res = usb_export.ensure_pendrive_mounted(chosen["path"])
+    if not mount_res.get("ok"):
+        return None, "Could not mount {}: {}".format(chosen["path"], mount_res.get("error") or "unknown"), devices, None
+    chosen["mountpoint"] = mount_res.get("mountpoint")
+    mounted_now = None if mount_res.get("already_mounted") else chosen["path"]
     mountpoint = chosen.get("mountpoint")
     if not mountpoint:
         return None, "Pendrive {} reported no mountpoint.".format(chosen.get("path")), devices, mounted_now
+    try:
+        mp_path = pathlib.Path(mountpoint)
+        if not mp_path.is_dir() or not os.access(str(mp_path), os.W_OK | os.X_OK):
+            return None, "Pendrive mountpoint is not writable. Reconnect the USB and try again.", devices, mounted_now
+    except OSError:
+        return None, "Pendrive mountpoint is not writable. Reconnect the USB and try again.", devices, mounted_now
     subfolder_rel = usb_export.export_subfolder_name(EXPORT_SUBFOLDER)
     export_dir = pathlib.Path(mountpoint) / subfolder_rel
     return export_dir, None, devices, mounted_now
+
+
+def _finalize_usb_export(export_dir, mounted_now, export_path=None, power_off=False):
+    """Flush USB writes; unmount only when power_off is requested.
+
+    Leaving the stick mounted (default) lets audit then report exports (and vice
+    versa) reuse the same pendrive without remount races.
+    """
+    detail = {}
+    try:
+        detail = usb_export.sync_pendrive_writes(
+            export_dir=str(export_dir) if export_dir else None,
+            device_path=mounted_now,
+        ) or {}
+    except Exception as e:
+        app.logger.warning("[EXPORT] sync_pendrive_writes failed: %s", e)
+        detail = {"synced": False, "error": str(e)}
+    if mounted_now and not export_path and power_off:
+        try:
+            um = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=True)
+            if isinstance(um, dict):
+                detail.update(um)
+        except Exception as e:
+            app.logger.warning("[EXPORT] unmount after power_off failed: %s", e)
+            detail["unmount_error"] = str(e)
+    return detail
 
 
 @app.route("/api/reports/export", methods=["POST"])
@@ -5627,6 +5974,10 @@ def export_reports():
     Returns 409 with `devices` list when multiple pendrives are connected and none chosen.
     """
     mounted_now = None
+    export_dir = None
+    cur = None
+    export_verifier = None
+    report_ids = []
     try:
         data = request.get_json(force=True, silent=True) or {}
         raw_ids = data.get("report_ids", [])
@@ -5637,9 +5988,15 @@ def export_reports():
             except (TypeError, ValueError):
                 continue
         if not report_ids:
+            cur = data_service.get_current_user()
+            _log_reports_export_failure(cur, None, "No report IDs provided", report_ids=[])
             return jsonify({"success": False, "error": "No report IDs provided"}), 400
         gate, export_verifier = _require_export_usb_and_verification_json()
+        cur = data_service.get_current_user()
         if gate is not None:
+            err_msg = _audit_error_from_response(gate[0]) or "Export approval or permission denied"
+            if "cannot approve your own export" not in err_msg.lower():
+                _log_reports_export_failure(cur, export_verifier, err_msg, report_ids=report_ids)
             return gate
         batch_id = str(data.get("batch_id") or data.get("batchId") or "").strip()
         device_path = (data.get("device_path") or "").strip() or None
@@ -5653,41 +6010,69 @@ def export_reports():
         for rid in report_ids:
             html = pdf_html_by_id.get(str(rid))
             if not html or not str(html).strip():
-                return jsonify({
-                    "success": False,
-                    "error": (
-                        "Missing pdf_html_by_id for report {}. "
-                        "Open preview from the app or ensure the UI sends HTML."
-                    ).format(rid),
-                }), 400
+                err_msg = (
+                    "Missing pdf_html_by_id for report {}. "
+                    "Open preview from the app or ensure the UI sends HTML."
+                ).format(rid)
+                _log_reports_export_failure(cur, export_verifier, err_msg, report_ids=report_ids)
+                return jsonify({"success": False, "error": err_msg}), 400
 
         for rid in report_ids:
             blocked = _check_report_approved_for_print_export(report_id=rid)
             if blocked is not None:
+                _log_reports_export_failure(
+                    cur,
+                    export_verifier,
+                    _audit_error_from_response(blocked[0]) or "Report must be approved before export",
+                    report_ids=report_ids,
+                )
                 return blocked
 
         export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, requested_export_path)
         if err == "MULTIPLE_PENDRIVES":
+            _log_reports_export_failure(
+                cur, export_verifier, "Multiple pendrives detected. Choose one.", report_ids=report_ids
+            )
             return jsonify({"success": False, "error": "Multiple pendrives detected. Choose one.", "devices": devices, "code": "MULTIPLE_PENDRIVES"}), 409
         if err:
-            return jsonify({"success": False, "error": err, "devices": devices}), 400
+            _log_reports_export_failure(cur, export_verifier, err, report_ids=report_ids)
+            return jsonify({"success": False, "error": _friendly_export_error(err), "devices": devices}), 400
 
-        export_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            export_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as oe:
+            _log_reports_export_failure(cur, export_verifier, oe, report_ids=report_ids)
+            return jsonify({"success": False, "error": _friendly_export_error(oe)}), 500
         result = report_service.export_reports_to_usb(
             report_ids, str(export_dir), pdf_html_by_id=pdf_html_by_id
         )
         if not result.get("success"):
-            return jsonify(result), 400
+            _log_reports_export_failure(
+                cur,
+                export_verifier,
+                result.get("error") or "Report export failed",
+                report_ids=report_ids,
+            )
+            return jsonify({
+                "success": False,
+                "error": _friendly_export_error(result.get("error") or "export failed"),
+                "failed": result.get("failed") or [],
+            }), 400
 
         exported_files = result.get("exported_files") or []
         ok_count = len(exported_files)
-        cur = data_service.get_current_user()
-        _audit_export_action(
-            "Reports exported",
-            "Exported {} report{} to USB".format(ok_count, "" if ok_count == 1 else "s"),
-            cur,
-            export_verifier,
-        )
+        if ok_count == 0:
+            _log_reports_export_failure(
+                cur, export_verifier, "No reports were copied to the pendrive", report_ids=report_ids
+            )
+            return jsonify({
+                "success": False,
+                "error": _friendly_export_error("export failed"),
+                "count": 0,
+                "exported_files": [],
+                "failed": report_ids,
+            }), 400
+        # Success audit deferred until /api/reports/export/confirm (USB verify).
         if not batch_id and exported_files:
             exporter = str((cur or {}).get("username") or (cur or {}).get("name") or "").strip()
             ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
@@ -5697,11 +6082,11 @@ def export_reports():
                 ap_u or "",
             )
             batch_id = str(batch.get("id") or "")
-        # Defer confirm until /api/reports/export/confirm
-        unmount_detail = None
-        if mounted_now and not requested_export_path:
-            power_off = bool(data.get("power_off") or False)
-            unmount_detail = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=power_off)
+        power_off = bool(data.get("power_off") or False)
+        unmount_detail = _finalize_usb_export(
+            export_dir, mounted_now, export_path=requested_export_path, power_off=power_off
+        )
+        mounted_now = None
 
         return jsonify({
             "success": True,
@@ -5715,12 +6100,21 @@ def export_reports():
             "export_id": batch_id or None,
         }), 200
     except Exception as e:
-        if mounted_now:
+        if export_dir is not None or mounted_now:
             try:
-                usb_export.sync_and_unmount_pendrive(mounted_now, power_off=False)
+                _finalize_usb_export(export_dir, mounted_now, export_path=None, power_off=False)
             except Exception:
                 pass
         app.logger.exception("Error exporting reports")
+        try:
+            _log_reports_export_failure(
+                cur or data_service.get_current_user(),
+                export_verifier,
+                e,
+                report_ids=report_ids,
+            )
+        except Exception:
+            pass
         return jsonify({"success": False, "error": _friendly_export_error(e)}), 500
 
 
@@ -5748,23 +6142,71 @@ def export_reports_stream():
         except (TypeError, ValueError):
             continue
     if not report_ids:
+        _log_reports_export_failure(data_service.get_current_user(), None, "No report IDs provided", report_ids=[])
         return jsonify({"success": False, "error": "No report IDs provided"}), 400
     device_path = (data.get("device_path") or "").strip() or None
     requested_export_path = (data.get("export_path") or "").strip() or None
     power_off = bool(data.get("power_off") or False)
 
     gate, export_verifier = _require_export_usb_and_verification_json()
+    cur = data_service.get_current_user()
     if gate is not None:
+        err_msg = _audit_error_from_response(gate[0]) or "Export approval or permission denied"
+        if "cannot approve your own export" not in err_msg.lower():
+            _log_reports_export_failure(cur, export_verifier, err_msg, report_ids=report_ids)
         return gate
     for rid in report_ids:
         blocked = _check_report_approved_for_print_export(report_id=rid)
         if blocked is not None:
+            _log_reports_export_failure(
+                cur,
+                export_verifier,
+                _audit_error_from_response(blocked[0]) or "Report must be approved before export",
+                report_ids=report_ids,
+            )
             return blocked
 
     def _emit(obj):
         return (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
 
     def gen():
+        nonlocal batch_id
+        audit_logged = False
+
+        def _audit_stream_failure(reason, extra=None):
+            nonlocal audit_logged
+            if audit_logged:
+                return
+            audit_logged = True
+            _log_reports_export_failure(cur, export_verifier, reason, report_ids=report_ids, extra=extra)
+
+        def _audit_stream_finish():
+            nonlocal audit_logged
+            if audit_logged:
+                return
+            audit_logged = True
+            failed = result.get("failed") or []
+            ok_count = int(result.get("count") or 0)
+            if ok_count > 0 and not failed:
+                # Success audit deferred until operator verifies USB via /confirm.
+                return
+            io_fail = bool(failed) and all(
+                str((item or {}).get("reason") or "").strip().lower() in ("copy", "render", "pending")
+                for item in failed
+            )
+            if ok_count == 0 and io_fail and any(
+                str((item or {}).get("reason") or "").strip().lower() in ("copy", "render")
+                for item in failed
+            ):
+                fail_detail = _friendly_export_error("export copy/render failed")
+            else:
+                fail_detail = "Exported {} of {} report(s) (stream)".format(ok_count, total)
+                if failed:
+                    fail_detail = "{} | failures: {}".format(fail_detail, failed)
+            _log_reports_export_failure(
+                cur, export_verifier, fail_detail, report_ids=report_ids, extra={"failed": failed}
+            )
+
         total = len(report_ids)
         # Budget allocation (sums to 100):
         #   3% detect-usb, 7% mount, 80% per-report PDF + copy, 8% sync+unmount, 2% done
@@ -5776,6 +6218,7 @@ def export_reports_stream():
             "ok": False,
             "count": 0,
             "exported_files": [],
+            "exported_report_ids": [],
             "failed": [],
             "export_directory": None,
             "device_path": None,
@@ -5788,11 +6231,13 @@ def export_reports_stream():
 
             export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, requested_export_path)
             if err == "MULTIPLE_PENDRIVES":
+                _audit_stream_failure("Multiple pendrives detected. Choose one.")
                 yield _emit({"event": "error", "code": "MULTIPLE_PENDRIVES",
                              "message": "Multiple pendrives detected. Choose one.",
                              "devices": devices})
                 return
             if err:
+                _audit_stream_failure(_friendly_export_error(err))
                 yield _emit({"event": "error", "message": _friendly_export_error(err), "devices": devices})
                 return
             result["export_directory"] = str(export_dir)
@@ -5804,6 +6249,7 @@ def export_reports_stream():
             try:
                 export_dir.mkdir(parents=True, exist_ok=True)
             except OSError as oe:
+                _audit_stream_failure(_friendly_export_error(oe))
                 yield _emit({"event": "error", "message": _friendly_export_error(oe)})
                 return
 
@@ -5832,59 +6278,51 @@ def export_reports_stream():
                                  "status": "failed"})
                     continue
 
-                # 2) Copy to pendrive destination.
+                # 2) Copy to pendrive destination (short FAT-safe name + verified copy).
                 recipe = report.get("recipe") if isinstance(report.get("recipe"), dict) else {}
                 product = recipe.get("productName") or report.get("name") or "report"
-                safe_name = "".join(c for c in str(product) if c.isalnum() or c in "-_") or "report"
-                ts_raw = str(report.get("createdAt") or "")
-                safe_ts = "".join(c for c in ts_raw if c.isalnum() or c in "-_.T") or "ts"
-                dest = export_dir / "{}_{}_{}.pdf".format(safe_name, rid, safe_ts)
+                dest = export_dir / _usb_export_pdf_basename(product, rid, report.get("createdAt"))
                 yield _emit({"event": "report", "current": i, "total": total,
                              "percent": int(this_progress_at + per_report_pct * 0.7), "id": rid,
                              "status": "copying",
                              "message": "Writing report {} of {} to pendrive...".format(i, total)})
                 try:
-                    pdf_generator._copy_to_destination(pdf_src, dest)  # robust chunked copy
+                    pdf_generator._copy_to_destination(pdf_src, dest)
                     result["exported_files"].append(str(dest))
+                    result["exported_report_ids"].append(int(rid))
                     result["count"] += 1
                     yield _emit({"event": "report", "current": i, "total": total,
                                  "percent": int(next_progress_at), "id": rid,
                                  "status": "copied", "file": str(dest)})
                 except Exception as e:
                     app.logger.warning("[EXPORT-STREAM] Copy failed for %s: %s", rid, e)
-                    result["failed"].append({"id": rid, "reason": "copy"})
+                    result["failed"].append({"id": rid, "reason": "copy", "error": str(e)[:200]})
                     yield _emit({"event": "report", "current": i, "total": total,
                                  "percent": int(next_progress_at), "id": rid,
                                  "status": "failed"})
 
             yield _emit({"event": "stage", "stage": "unmount", "percent": 95,
-                         "message": "Syncing and unmounting pendrive..."})
-            unmount_detail = None
-            if mounted_now and not requested_export_path:
-                unmount_detail = usb_export.sync_and_unmount_pendrive(mounted_now, power_off=power_off)
-                mounted_now = None
-
-            ok_count = result["count"]
-            cur = data_service.get_current_user()
-            _audit_export_action(
-                "Reports exported",
-                "Exported {} report{} to USB".format(
-                    ok_count, "" if ok_count == 1 else "s"
-                ),
-                cur,
-                export_verifier,
+                         "message": "Syncing pendrive..."})
+            unmount_detail = _finalize_usb_export(
+                result.get("export_directory"),
+                mounted_now,
+                export_path=requested_export_path,
+                power_off=power_off,
             )
+            mounted_now = None
 
             result["ok"] = (len(result["failed"]) == 0 and result["count"] > 0)
             if result["ok"] and not batch_id:
                 exporter = str((cur or {}).get("username") or (cur or {}).get("name") or "").strip()
                 ap_u, _ap_n, _ap_r = _export_approved_by_from_verifier(export_verifier, cur=cur)
                 try:
-                    batch = data_service.stage_report_export(report_ids, exporter, ap_u or "")
+                    batch = data_service.stage_report_export(
+                        result["exported_report_ids"] or report_ids, exporter, ap_u or ""
+                    )
                     batch_id = str(batch.get("id") or "")
                 except Exception:
                     app.logger.exception("Failed staging report export after stream")
-            # Defer confirm until /api/reports/export/confirm
+            _audit_stream_finish()
             yield _emit({
                 "event": "done",
                 "percent": 100,
@@ -5900,15 +6338,21 @@ def export_reports_stream():
             })
         except Exception as e:
             app.logger.exception("[EXPORT-STREAM] Unexpected failure")
+            _audit_stream_failure(_friendly_export_error(e))
             try:
                 yield _emit({"event": "error", "message": _friendly_export_error(e)})
             except Exception:
                 pass
         finally:
-            # Best-effort unmount on early exit.
-            if mounted_now and not requested_export_path:
+            # Flush writes on early exit; keep mounted for the next export attempt.
+            if mounted_now or result.get("export_directory"):
                 try:
-                    usb_export.sync_and_unmount_pendrive(mounted_now, power_off=False)
+                    _finalize_usb_export(
+                        result.get("export_directory"),
+                        mounted_now,
+                        export_path=requested_export_path,
+                        power_off=False,
+                    )
                 except Exception:
                     pass
 
@@ -6327,7 +6771,8 @@ def biometric_enroll():
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         before_member = dict(member)
         status = str(member.get("status") or "active").strip().lower()
-        if status != "active":
+        enable_pending = bool(isinstance(payload, dict) and (payload.get("enablePending") or payload.get("allowDisabled") or payload.get("enableFlow")))
+        if status != "active" and not (enable_pending and status == "disabled"):
             _audit_event(action="Biometric enroll", outcome="denied", entity_type="member", entity_id=member.get("id"), entity_name=username, details="Member account is not active", target_user=username, before=before_member)
             return jsonify({"ok": False, "error": "Member account is not active"}), 403
         template_id = data_service.resolve_enroll_template_id(member, payload.get("templateId"))
@@ -6409,7 +6854,8 @@ def biometric_enroll_capture():
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         if member:
             status = str(member.get("status") or "active").strip().lower()
-            if status != "active":
+            enable_pending = bool(isinstance(payload, dict) and (payload.get("enablePending") or payload.get("allowDisabled") or payload.get("enableFlow")))
+            if status != "active" and not (enable_pending and status == "disabled"):
                 return jsonify({"ok": False, "error": "Member account is not active"}), 403
             before_member = dict(member)
         else:

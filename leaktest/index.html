@@ -7,7 +7,7 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Leak Test Apparatus</title>
-    <link rel="stylesheet" href="styles.css?v=20261126pills">
+    <link rel="stylesheet" href="styles.css?v=20260331profileParity">
 </head>
 
 <body>
@@ -905,7 +905,7 @@
                                     </svg>
                                 </div>
                                 <h3>Reports</h3>
-                                <p>Export currently filtered report list</p>
+                                <p>Export all test, validation, and calibration reports</p>
                             </button>
                             <button id="export-audit-trails-card" class="settings-card settings-recipes"
                                 onclick="exportFromSelection('audit')">
@@ -1728,9 +1728,9 @@
                                     </svg>
                                 </div>
                                 <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
+                                    <h2 id="profile-name-display">---</h2>
                                     <p class="profile-username-line">User ID: <span id="profile-username-display">--</span></p>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
+                                    <span id="profile-role-display" class="role-badge">---</span>
                                 </div>
                             </div>
                         </div>
@@ -2284,7 +2284,7 @@
     <div id="keyboard-root"></div>
     <script src="keyboard.js?v=3"></script>
     <script src="rbac.js?v=10"></script>
-    <script src="script.js?v=20261126pills"></script>
+    <script src="script.js?v=20260331exportAllReports"></script>
     <script src="leaktest_patch.js?v=2"></script>
     <script src="validation_vd.js?v=32"></script>
 </body>

@@ -5007,6 +5007,18 @@ body.factory-session .settings-grid-container .settings-reset {
     height: 100%;
 }
 
+
+.profile-username-line {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-muted);
+}
+
+.profile-username-line span {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
 .profile-dashboard-container {
     padding: 32px 40px;
     width: 100%;
@@ -12032,21 +12044,4 @@ body.keyboard-open {
 .member-status-btn.member-status-btn-active {
     background: linear-gradient(135deg, #3b82f6, #2563eb);
     color: #ffffff;
-}
-
-
-.report-approve-later-btn {
-    background: #d97706;
-    border: 1px solid #b45309;
-    color: #fff;
-    font-weight: 600;
-    padding: 10px 18px;
-    border-radius: 8px;
-}
-.report-approve-later-btn:hover {
-    background: #b45309;
-}
-.app-container.report-approval-locked #btn-report-approve-later.report-approve-later-btn {
-    pointer-events: auto !important;
-    cursor: pointer !important;
 }

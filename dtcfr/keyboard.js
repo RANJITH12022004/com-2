@@ -44,6 +44,13 @@
             return;
         }
 
+        // Critical: #keyboard-root must not live under .app-container while that
+        // shell is display:none (login). Descendants of display:none never paint,
+        // so position:fixed OSK stays 0x0. Keep it as a direct body child.
+        if (keyboardRoot.parentElement !== document.body) {
+            document.body.appendChild(keyboardRoot);
+        }
+
         // Create keyboard structure
         keyboardRoot.innerHTML = `
       <!-- Input Preview Popup -->

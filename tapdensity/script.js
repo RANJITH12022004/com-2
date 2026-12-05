@@ -438,19 +438,69 @@ function updateProfileFromCurrentUser(user) {
     if (!user) return;
     var name = user.name || user.username || '';
     var role = user.role || '';
+    var username = user.username || '';
     var nameEl = document.getElementById('profile-name-display');
-    if (nameEl) {
-        nameEl.textContent = name || '---';
-    }
+    if (nameEl) nameEl.textContent = name || '---';
+    var userIdEl = document.getElementById('profile-username-display');
+    if (userIdEl) userIdEl.textContent = username || '---';
     var roleEl = document.getElementById('profile-role-display');
     if (roleEl) {
-        roleEl.textContent = displayRoleLabel(role);
+        roleEl.textContent = (typeof displayRoleLabel === 'function')
+            ? displayRoleLabel(role)
+            : (role || '---');
     }
+    // Legacy form fields (if present in older markup)
     var fullNameInput = document.getElementById('profile-fullname');
-    if (fullNameInput && name) {
-        fullNameInput.value = name;
+    if (fullNameInput) fullNameInput.value = name || '';
+    var userIdInput = document.getElementById('profile-userid');
+    if (userIdInput) userIdInput.value = username || '';
+    var changeBtn = document.getElementById('btn-profile-change-password');
+    if (changeBtn) {
+        var memberId = user.id;
+        var roleLc = String(role || '').toLowerCase();
+        var uname = String(username || '').trim().toUpperCase();
+        var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+            || roleLc === 'factory'
+            || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(roleLc, user));
+        changeBtn.style.display = isFactory ? 'none' : '';
+        changeBtn.disabled = !!isFactory;
     }
 }
+function openProfilePasswordChange() {
+    var user = (typeof window.currentUser !== 'undefined' && window.currentUser)
+        ? window.currentUser
+        : ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+    if (!user) {
+        if (typeof showAppModal === 'function') showAppModal('No user logged in.', 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat('No user logged in.', 'User Profile');
+        return;
+    }
+    var memberId = user.id;
+    var role = String(user.role || '').toLowerCase();
+    var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
+        || role === 'factory'
+        || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(role, user));
+    if (isFactory) {
+        var msg = 'Factory password cannot be changed from Profile.';
+        if (typeof showAppModal === 'function') showAppModal(msg, 'User Profile');
+        else if (typeof showModalCompat === 'function') showModalCompat(msg, 'User Profile');
+        return;
+    }
+    if (typeof showProfilePasswordChangeScreen === 'function') {
+        showProfilePasswordChangeScreen(user.username || user.name || '');
+        return;
+    }
+    if (typeof openProfilePasswordReset === 'function' && openProfilePasswordReset !== openProfilePasswordChange) {
+        openProfilePasswordReset();
+        return;
+    }
+    if (typeof openProfilePasswordResetPage === 'function' && openProfilePasswordResetPage !== openProfilePasswordChange) {
+        openProfilePasswordResetPage();
+        return;
+    }
+}
+
+
 
 function apiRequest(path, options) {
     options = options || {};
@@ -2938,6 +2988,11 @@ function _biometricEnrollCaptureStep(username, step, opts) {
     opts = opts || {};
     var body = { username: username, step: step };
     if (opts.draftEnroll) body.draftEnroll = true;
+    // Enable-account flow: member is still disabled until enroll/skip commits.
+    if (opts.enableFlow || opts.enablePending) {
+        body.enableFlow = true;
+        body.enablePending = true;
+    }
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
         body: body
@@ -2994,6 +3049,8 @@ function enrollMemberBiometric() {
 
     var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
     var useDraftEnroll = hasCreateDraft;
+    var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
+    var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     // Do NOT persist the profile until Skip or successful enroll completes.
     var ensureMember = Promise.resolve(null);
 
@@ -3008,7 +3065,7 @@ function enrollMemberBiometric() {
     });
 
     ensureMember.then(function () {
-        return _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 1, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data || !data.ok) {
@@ -3037,7 +3094,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 2, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data) return;
@@ -4675,7 +4732,8 @@ function exportFilteredReports() {
         exportAuditTrails();
         return;
     }
-    var filter = (currentReportFilter === 'test' || currentReportFilter === 'validation') ? currentReportFilter : 'all';
+    // Always export all report types — do not inherit the Reports page type filter.
+    var filter = 'all';
     showLoadingOverlay('Export Reports', 'Loading report list...', { cancellable: false });
     apiRequest(API_BASE + '/api/data/reports?filter=' + encodeURIComponent(filter)).then(function (data) {
         var list = (data && data.reports) ? data.reports : [];
@@ -4687,11 +4745,11 @@ function exportFilteredReports() {
         }
         showConfirmModal(
             'Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') +
-            ' to USB (filter: ' + filter + ')?',
+            ' to USB (all report types)?',
             'Export Reports'
         ).then(function (ok) {
             if (!ok) return;
-            _exportReportsWithFlow(ids, { title: 'Export Reports (' + filter + ')' });
+            _exportReportsWithFlow(ids, { title: 'Export Reports' });
         });
     }).catch(function (err) {
         hideLoadingOverlay();
@@ -9378,18 +9436,9 @@ function disableMember(id) {
     }
     showConfirmModal('Are you sure you want to disable this member?', 'Disable Member').then(function (ok) {
         if (!ok) return;
-        return openAdminApprovalVerifyModal({
-            purpose: 'user_admin',
-            titleText: 'Profile management approval',
-            subtitleText: 'Enter Factory or profile-management credentials to disable this member.'
-        }).then(function (verified) {
-            if (!verified || !verified.token) return;
-            return apiRequest(API_BASE + '/api/data/members/' + id, {
-                method: 'DELETE',
-                headers: { 'X-Approval-Verify-Token': verified.token }
-            });
-        }).then(function (data) {
-            if (!data) return;
+        return apiRequest(API_BASE + '/api/data/members/' + id, {
+            method: 'DELETE'
+        }).then(function () {
             showAppModal('Member disabled successfully.', 'Disable Member');
             loadMembersAndRender();
         }).catch(function (err) {

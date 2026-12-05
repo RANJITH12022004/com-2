@@ -973,11 +973,13 @@
   function resetQuickTestForm() {
     var nameEl = document.getElementById('dt-qt-name');
     var batchEl = document.getElementById('dt-qt-batch');
+    var arEl = document.getElementById('dt-qt-ar');
     var mediaEl = document.getElementById('dt-qt-media');
     var meshEl = document.getElementById('dt-qt-mesh');
     var durEl = document.getElementById('dt-qt-duration');
     if (nameEl) nameEl.value = '';
     if (batchEl) batchEl.value = '';
+    if (arEl) arEl.value = '';
     if (mediaEl) mediaEl.value = '';
     if (meshEl) meshEl.value = '';
     if (durEl) durEl.value = '00:30:00';
@@ -1024,6 +1026,7 @@
       (DT.running[basket] && DT.btnPhase[basket] !== 'running');
     var name = ((document.getElementById('dt-qt-name') || {}).value || '').trim();
     var batch = ((document.getElementById('dt-qt-batch') || {}).value || '').trim();
+    var arNumber = ((document.getElementById('dt-qt-ar') || {}).value || '').trim();
     var mode = normalizeDtMode((document.getElementById('dt-qt-mode') || {}).value || 'manual');
     var media = ((document.getElementById('dt-qt-media') || {}).value || '').trim();
     var mesh = ((document.getElementById('dt-qt-mesh') || {}).value || '').trim();
@@ -1068,6 +1071,7 @@
       durationMinutes: duration,
       basketConfig: DT.basketConfig,
       batchNumber: batch,
+      arNumber: arNumber || '',
       media: media,
       mesh: mesh,
     };
@@ -1100,6 +1104,7 @@
         body: {
           productName: name,
           batchNumber: batch,
+          arNumber: arNumber || '',
           mode: mode,
           durationMinutes: duration,
           media: media,
@@ -1150,6 +1155,7 @@
       durationMinutes: dur,
       basketConfig: DT.basketConfig,
       batchNumber: DT.batches[basket] || '',
+      arNumber: (DT._runParams && DT._runParams[basket] && DT._runParams[basket].arNumber) || '',
       media: DT.media[basket],
       mesh: DT.mesh[basket],
       recipeId: (DT._runParams && DT._runParams[basket] && DT._runParams[basket].recipeId) || null,
@@ -1275,13 +1281,15 @@
         toast('This recipe is pending QA approval and cannot be loaded', 'error');
         return;
       }
-      DT.loadCtx = { recipe: recipe, batch: '', beaker: null };
+      DT.loadCtx = { recipe: recipe, batch: '', arNumber: '', beaker: null };
       window.pendingRecipeToLoad = recipe;
       var title = document.getElementById('batch-modal-title');
       if (title) title.textContent = 'Enter Batch Number';
       var overlay = document.getElementById('batch-number-modal');
       var input = document.getElementById('load-recipe-batch-input');
+      var arInput = document.getElementById('load-recipe-ar-input');
       if (overlay) overlay.style.display = 'flex';
+      if (arInput) arInput.value = '';
       if (input) { input.value = ''; input.focus(); }
     }).catch(function (e) {
       toast(e.message || 'Load failed', 'error');
@@ -1290,19 +1298,22 @@
 
   window.confirmBatchNumberAndLoad = function () {
     var input = document.getElementById('load-recipe-batch-input');
+    var arInput = document.getElementById('load-recipe-ar-input');
     var batch = input ? input.value.trim() : '';
+    var arNumber = arInput ? String(arInput.value || '').trim() : '';
     if (!DT.loadCtx || !DT.loadCtx.recipe) {
       if (typeof closeBatchNumberModal === 'function') closeBatchNumberModal();
       return;
     }
     if (!batch) { toast('Please enter a batch number', 'error'); return; }
     DT.loadCtx.batch = batch;
+    DT.loadCtx.arNumber = arNumber || '';
     var overlay = document.getElementById('batch-number-modal');
     if (overlay) overlay.style.display = 'none';
     if (typeof _closeModalOSK === 'function') {
       try { _closeModalOSK(); } catch (e) {}
     }
-    // Go to test dashboard immediately, then pick beaker (no AR step)
+    // Go to test dashboard immediately, then pick beaker
     go('home');
     var recipeName = DT.loadCtx.recipe.productName || DT.loadCtx.recipe.name || 'Recipe';
     openBeakerSelect('load', 'Select beaker for “' + recipeName + '”');
@@ -1310,13 +1321,15 @@
 
   window.dtConfirmLoadRecipe = function () {
     var batchEl = document.getElementById('dt-load-batch');
+    var arEl = document.getElementById('dt-load-ar');
     var basketEl = document.getElementById('dt-load-basket');
     var batch = batchEl ? String(batchEl.value || '').trim() : '';
+    var arNumber = arEl ? String(arEl.value || '').trim() : ((DT.loadCtx && DT.loadCtx.arNumber) || '');
     if (!batch) { toast('Please enter a batch number', 'error'); return; }
     var recipe = (DT.loadCtx && DT.loadCtx.recipe) ? DT.loadCtx.recipe : window.pendingRecipeToLoad;
     if (!recipe) { toast('No recipe selected', 'error'); return; }
     var basket = basketEl ? String(basketEl.value || '1') : '1';
-    DT.loadCtx = { recipe: recipe, batch: batch, beaker: null };
+    DT.loadCtx = { recipe: recipe, batch: batch, arNumber: arNumber || '', beaker: null };
     DT.beakerPickPurpose = 'load';
     DT.beakerPick = basket;
     window.dtConfirmBeakerSelect();
@@ -1384,7 +1397,7 @@
     }
 
     if (purpose === 'load' && DT.loadCtx && DT.loadCtx.recipe) {
-      applyRecipeToDashboard(DT.loadCtx.recipe, DT.loadCtx.batch, pick);
+      applyRecipeToDashboard(DT.loadCtx.recipe, DT.loadCtx.batch, pick, DT.loadCtx.arNumber || '');
       DT.loadCtx = null;
       window.pendingRecipeToLoad = null;
       go('home');
@@ -1392,7 +1405,7 @@
     }
   };
 
-  function applyRecipeToDashboard(recipe, batch, beakerPick) {
+  function applyRecipeToDashboard(recipe, batch, beakerPick, arNumber) {
     var product = recipe.productName || recipe.name || 'Recipe';
     var temperature = parseFloat(recipe.temp != null ? recipe.temp : recipe.setTemperature) || 37.0;
     var mode = normalizeDtMode(recipe.mode);
@@ -1426,6 +1439,7 @@
         durationMinutes: DT.durations[b],
         basketConfig: DT.basketConfig,
         batchNumber: batch || '',
+        arNumber: arNumber != null ? String(arNumber).trim() : '',
         media: recipe.media || null,
         mesh: recipe.mesh || null,
       };
@@ -1447,6 +1461,7 @@
           body: {
             productName: product,
             batchNumber: batch || '',
+            arNumber: arNumber != null ? String(arNumber).trim() : '',
             mode: mode,
             durationMinutes: DT.durations[b],
             media: recipe.media,
@@ -1471,13 +1486,15 @@
 
   window.dtRunRecipe = function (recipe) {
     if (!recipe) return;
-    DT.loadCtx = { recipe: recipe, batch: '', beaker: null };
+    DT.loadCtx = { recipe: recipe, batch: '', arNumber: '', beaker: null };
     window.pendingRecipeToLoad = recipe;
     var title = document.getElementById('batch-modal-title');
     if (title) title.textContent = 'Enter Batch Number';
     var overlay = document.getElementById('batch-number-modal');
     var input = document.getElementById('load-recipe-batch-input');
+    var arInput = document.getElementById('load-recipe-ar-input');
     if (overlay) overlay.style.display = 'flex';
+    if (arInput) arInput.value = '';
     if (input) { input.value = ''; input.focus(); }
   };
 
@@ -1554,6 +1571,7 @@
         basketConfig: params.basketConfig || DT.basketConfig,
         productName: params.productName,
         batchNumber: params.batchNumber,
+        arNumber: params.arNumber || '',
         recipeId: params.recipeId,
         recipeName: params.recipeName || params.productName,
         media: params.media,
@@ -1627,6 +1645,7 @@
     };
     set('tr-product-name', params.productName || '--');
     set('tr-batch-number', params.batchNumber || '--');
+    set('tr-ar-number', params.arNumber || 'N/A');
     set('tr-speed', (params.setTemperature != null ? params.setTemperature + '°C' : '--'));
     set('tr-target-rot', (params.basketConfig || DT.basketConfig || 6) + ' tubes');
     set('tr-mode', String(params.mode || 'manual').toUpperCase());
@@ -1957,6 +1976,7 @@
           basketConfig: params.basketConfig || DT.basketConfig || 6,
           productName: params.productName || DT.products[basket] || ('Beaker ' + basket),
           batchNumber: params.batchNumber || DT.batches[basket] || '',
+          arNumber: params.arNumber || '',
           recipeName: params.recipeName || params.productName || DT.products[basket] || '',
           media: params.media != null ? params.media : DT.media[basket],
           mesh: params.mesh != null ? params.mesh : DT.mesh[basket],
@@ -1974,6 +1994,7 @@
               durationMinutes: body.durationMinutes,
               productName: body.productName,
               batchNumber: body.batchNumber,
+              arNumber: body.arNumber || '',
             });
             updateHeaterIndicators();
             return doConfirm();

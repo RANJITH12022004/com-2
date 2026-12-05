@@ -246,6 +246,20 @@ function submitApprovalVerifyModal() {
         }
         return;
     }
+    // Friability parity: exporter cannot also act as export verifier.
+    if (_approvalVerifyPurpose === 'export') {
+        var curUn = '';
+        if (window.currentUser) {
+            curUn = String(window.currentUser.username || window.currentUser.name || '').trim().toLowerCase();
+        }
+        if (curUn && username.toLowerCase() === curUn) {
+            if (errEl) {
+                errEl.textContent = 'You cannot approve your own export. Enter a different verifier.';
+                errEl.style.display = 'block';
+            }
+            return;
+        }
+    }
     apiRequest(API_BASE + '/api/data/auth/approval-verify', {
         method: 'POST',
         body: { method: 'credentials', username: username, password: password, purpose: _approvalVerifyPurpose }
@@ -683,6 +697,10 @@ function deferReportApprovalLater() {
         .catch(function () { /* local defer still applied */ });
     if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'unapproved';
     if (typeof goToPage === 'function') goToPage('reports');
+    // Ensure Unapproved list refreshes with pending rows (server filter=unapproved).
+    setTimeout(function () {
+        if (typeof loadReports === 'function') loadReports('unapproved');
+    }, 0);
 }
 
 function isReportPendingApproval(preview) {
@@ -713,26 +731,27 @@ function reportApprovalPermissionPhrase(reportType) {
  * Reviewers/admins can open pending reports from the list and approve later.
  * Factory session is never locked.
  */
-function isReportPreviewLockedForCurrentUser(preview) {
-    if (typeof isFactorySessionUser === 'function' && isFactorySessionUser()) return false;
+function isReportPreviewNavigationLocked(preview) {
+    // Leak Test parity: hard lock only while a post-test approval gate is active (setGate after save).
+    // Opening a pending report from Unapproved Reports must not trap the next user.
+    // Factory also gets Approve later after test so the escape is always visible.
+    if (!hasActiveReportApprovalGate()) return false;
     var p = preview || window._lastReportPreview || {};
     var reportTypeNorm = String(p.type || 'test').trim().toLowerCase();
     if (reportTypeNorm !== 'test' && reportTypeNorm !== 'validation' && reportTypeNorm !== 'calibration') return false;
     if (!isReportPendingApproval(p)) return false;
-    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null) ? currentReportId : p.id;
+    var rid = (typeof currentReportId !== 'undefined' && currentReportId != null)
+        ? currentReportId
+        : (p.id != null ? p.id : null);
+    var gateId = window._reportApprovalGate && window._reportApprovalGate.reportId;
+    if (rid != null && gateId != null && Number(rid) !== Number(gateId)) return false;
     if (typeof isReportApprovalDeferred === 'function' && isReportApprovalDeferred(rid, p)) return false;
-    // Gate-based lock (post-test) or operator lock when viewing own pending report
-    if (typeof hasActiveReportApprovalGate === 'function' && hasActiveReportApprovalGate()) {
-        var gateId = window._reportApprovalGate && window._reportApprovalGate.reportId;
-        if (rid != null && gateId != null && Number(rid) !== Number(gateId)) return false;
-        return true;
-    }
-    return isCurrentUserReportOperator(p);
+    return true;
 }
 
-/** Alias kept for older call sites. */
-function isReportPreviewNavigationLocked(preview) {
-    return isReportPreviewLockedForCurrentUser(preview);
+/** @deprecated Use isReportPreviewNavigationLocked for navigation; kept for compatibility. */
+function isReportPreviewLockedForCurrentUser(preview) {
+    return isReportPreviewNavigationLocked(preview);
 }
 
 function hasActiveReportApprovalGate() {
@@ -793,8 +812,14 @@ function setReportApprovalGateFromPreview(preview, reportId) {
         clearReportApprovalGate();
         return;
     }
-    // Gate (force-stay) only for the operator — others may leave and approve later.
-    if (isReportPreviewLockedForCurrentUser(preview)) {
+    if (typeof isReportApprovalDeferred === 'function' && isReportApprovalDeferred(reportId, preview)) {
+        clearReportApprovalGate();
+        return;
+    }
+    // Leak Test parity: always arm the post-test gate for pending test/val/cal reports.
+    // Lock UI (Approve later) depends on an active gate, not an operator username match.
+    var reportTypeNorm = String((preview || {}).type || 'test').trim().toLowerCase();
+    if (reportTypeNorm === 'test' || reportTypeNorm === 'validation' || reportTypeNorm === 'calibration') {
         setReportApprovalGate(reportId, getReportOperatedByUsername(preview));
     } else {
         clearReportApprovalGate();
@@ -1544,6 +1569,11 @@ function _biometricEnrollCaptureStep(username, step, opts) {
     opts = opts || {};
     var body = { username: username, step: step };
     if (opts.draftEnroll) body.draftEnroll = true;
+    // Enable-account flow: member is still disabled until enroll/skip commits.
+    if (opts.enableFlow || opts.enablePending) {
+        body.enableFlow = true;
+        body.enablePending = true;
+    }
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
         body: body
@@ -1570,6 +1600,8 @@ function enrollMemberBiometric() {
 
     var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
     var useDraftEnroll = hasCreateDraft;
+    var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
+    var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     var ensureMember = Promise.resolve(null);
 
     showBiometricEnrollUi({
@@ -1583,7 +1615,7 @@ function enrollMemberBiometric() {
     });
 
     ensureMember.then(function () {
-        return _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 1, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return null;
         if (!data || !data.ok) {
@@ -1612,7 +1644,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 2, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return null;
         if (!data) return null;

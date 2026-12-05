@@ -378,17 +378,20 @@ function updateProfileFromCurrentUser(user) {
     var role = user.role || '';
     var username = user.username || '';
     var nameEl = document.getElementById('profile-name-display');
-    if (nameEl) {
-        nameEl.textContent = name || '---';
-    }
+    if (nameEl) nameEl.textContent = name || '---';
     var userIdEl = document.getElementById('profile-username-display');
-    if (userIdEl) {
-        userIdEl.textContent = username || '---';
-    }
+    if (userIdEl) userIdEl.textContent = username || '---';
     var roleEl = document.getElementById('profile-role-display');
     if (roleEl) {
-        roleEl.textContent = displayRoleLabel(role);
+        roleEl.textContent = (typeof displayRoleLabel === 'function')
+            ? displayRoleLabel(role)
+            : (role || '---');
     }
+    // Legacy form fields (if present in older markup)
+    var fullNameInput = document.getElementById('profile-fullname');
+    if (fullNameInput) fullNameInput.value = name || '';
+    var userIdInput = document.getElementById('profile-userid');
+    if (userIdInput) userIdInput.value = username || '';
     var changeBtn = document.getElementById('btn-profile-change-password');
     if (changeBtn) {
         var memberId = user.id;
@@ -396,12 +399,12 @@ function updateProfileFromCurrentUser(user) {
         var uname = String(username || '').trim().toUpperCase();
         var isFactory = (memberId === 0 || memberId === undefined || memberId === null)
             || roleLc === 'factory'
-            || uname === 'RLERLT'
             || (typeof isFactoryLikeRole === 'function' && isFactoryLikeRole(roleLc, user));
         changeBtn.style.display = isFactory ? 'none' : '';
         changeBtn.disabled = !!isFactory;
     }
 }
+
 
 function openProfilePasswordChange() {
     var user = (typeof window.currentUser !== 'undefined' && window.currentUser)
@@ -3489,6 +3492,11 @@ function _biometricEnrollCaptureStep(username, step, opts) {
     opts = opts || {};
     var body = { username: username, step: step };
     if (opts.draftEnroll) body.draftEnroll = true;
+    // Enable-account flow: member is still disabled until enroll/skip commits.
+    if (opts.enableFlow || opts.enablePending) {
+        body.enableFlow = true;
+        body.enablePending = true;
+    }
     return apiRequest(API_BASE + '/api/biometric/enroll/capture', {
         method: 'POST',
         body: body
@@ -3520,10 +3528,6 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
-            showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
-            return;
-        }
         var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
         var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
         show(msg, title);
@@ -3556,6 +3560,8 @@ function enrollMemberBiometric() {
 
     var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
     var useDraftEnroll = hasCreateDraft;
+    var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
+    var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     // Do NOT persist the profile until Skip or successful enroll completes.
     var ensureMember = Promise.resolve(null);
 
@@ -3570,7 +3576,7 @@ function enrollMemberBiometric() {
     });
 
     ensureMember.then(function () {
-        return _biometricEnrollCaptureStep(username, 1, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 1, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data || !data.ok) {
@@ -3599,7 +3605,7 @@ function enrollMemberBiometric() {
             fingerState: 'scan',
             scanning: true
         });
-        return _biometricEnrollCaptureStep(username, 2, { draftEnroll: useDraftEnroll });
+        return _biometricEnrollCaptureStep(username, 2, captureOpts);
     }).then(function (data) {
         if (_biometricEnrollCancelled) return;
         if (!data) return;
@@ -3657,10 +3663,6 @@ function enrollMemberBiometric() {
             window._biometricEnrollSuccessTitle = null;
             window._biometricEnrollSuccessMessage = null;
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
-                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
-                return;
-            }
             showAppModal(successMsg, successTitle);
             goToPage(returnPage);
         });
@@ -5449,11 +5451,8 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
-                } else {
-                    show('Account enabled. Set a temporary password for this user.', 'Enable');
-                }
+                show('Account enabled.', 'Enable');
+                if (typeof goToPage === 'function') goToPage('manage-members');
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
@@ -5926,9 +5925,8 @@ function exportFromSelection(type) {
         if (typeof exportAuditTrails === 'function') exportAuditTrails();
         return;
     }
-    if (typeof currentReportFilter !== 'undefined' && currentReportFilter === 'audit') {
-        currentReportFilter = 'all';
-    }
+    // Reports card = every approved/aborted report (test + validation + calibration).
+    if (typeof currentReportFilter !== 'undefined') currentReportFilter = 'all';
     if (typeof exportFilteredReports === 'function') {
         exportFilteredReports();
     }
@@ -5939,7 +5937,8 @@ function exportFilteredReports() {
         exportAuditTrails();
         return;
     }
-    var filter = (currentReportFilter === 'test' || currentReportFilter === 'validation' || currentReportFilter === 'calibration') ? currentReportFilter : 'all';
+    // Always export all report types — do not inherit the Reports page type filter.
+    var filter = 'all';
     showLoadingOverlay('Export Reports', 'Loading report list...', { cancellable: false });
     apiRequest(API_BASE + '/api/data/reports?filter=' + encodeURIComponent(filter)).then(function (data) {
         var list = (data && data.reports) ? data.reports : [];
@@ -5971,11 +5970,11 @@ function exportFilteredReports() {
         }
         showConfirmModal(
             'Export ' + ids.length + ' report' + (ids.length === 1 ? '' : 's') +
-            ' to USB (filter: ' + filter + ')?',
+            ' to USB (all report types)?',
             'Export Reports'
         ).then(function (ok) {
             if (!ok) return;
-            _exportReportsWithFlow(ids, { title: 'Export Reports (' + filter + ')' });
+            _exportReportsWithFlow(ids, { title: 'Export Reports' });
         });
     }).catch(function (err) {
         hideLoadingOverlay();
@@ -13048,3 +13047,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     resetKioskSessionAndShowLogin();
 });
+
+function openProfilePasswordReset() { if (typeof openProfilePasswordChange === "function") return openProfilePasswordChange(); }
+
+function openProfilePasswordResetPage() { if (typeof openProfilePasswordChange === "function") return openProfilePasswordChange(); }

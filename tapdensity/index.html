@@ -7,7 +7,7 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Tap Density Apparatus</title>
-    <link rel="stylesheet" href="styles.css?v=20261126theme">
+    <link rel="stylesheet" href="styles.css?v=20260331profileParity">
 </head>
 
 <body>
@@ -545,7 +545,7 @@
                                         </tr>
                                     </thead>
                                     <tbody id="test-run-results-body">
-                                        <!-- Populated by script.js as each step completes -->
+                                        <!-- Populated by script.js?v=20260331profileParity as each step completes -->
                                     </tbody>
                                 </table>
                             </div>
@@ -1508,27 +1508,16 @@
                                     </svg>
                                 </div>
                                 <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
-                                </div>
-                            </div>
-                            <div class="profile-edit-form">
-                                <div class="form-group full-width">
-                                    <label>Edit Full Name</label>
-                                    <input type="text" id="profile-fullname" class="input-field"
-                                        placeholder="Full name">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label>Edit Password</label>
-                                    <input type="password" id="profile-password" class="input-field"
-                                        placeholder="Enter new password">
+                                    <h2 id="profile-name-display">---</h2>
+                                    <p class="profile-username-line">User ID: <span id="profile-username-display">--</span></p>
+                                    <span id="profile-role-display" class="role-badge">---</span>
                                 </div>
                             </div>
                         </div>
                         <div class="profile-actions">
-                            <button class="btn btn-blue btn-block" onclick="saveUserProfile()">Save</button>
-                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
-                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
+                            <button type="button" class="btn btn-blue btn-block" id="btn-profile-change-password" onclick="openProfilePasswordChange()">Change Password</button>
+                            <button type="button" class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
+                            <button type="button" class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
                         </div>
                     </div>
                 </div>
@@ -2014,7 +2003,7 @@
 
     <script src="keyboard.js?v=2"></script>
     <script src="rbac.js?v=3"></script>
-    <script src="script.js?v=20261126theme"></script>
+    <script src="script.js?v=20260331exportAllReports"></script>
 </body>
 
 </html>

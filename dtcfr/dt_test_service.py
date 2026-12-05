@@ -37,7 +37,7 @@ _watchdog_started = False
 # Otherwise the watchdog can wipe test_run.json before startup recovery reads it.
 _persist_enabled = False
 
-STATES = ("IDLE", "PREHEAT", "READY", "AWAIT_CONFIRM", "RUNNING", "COMPLETE", "ABORTED")
+STATES = ("IDLE", "PREHEAT", "READY", "AWAIT_CONFIRM", "RUNNING", "STOPPING", "COMPLETE", "ABORTED")
 # Power-cut reports are required only after ESP start (RUNNING). Preheat/ready
 # must not leave a mid-test checkpoint that fabricates a zero-duration report.
 ACTIVE_CHECKPOINT_STATES = ("RUNNING",)
@@ -189,6 +189,7 @@ def _empty_run(basket: int) -> Dict[str, Any]:
         "basketConfig": 6,
         "productName": "",
         "batchNumber": "",
+        "arNumber": "",
         "media": None,
         "mesh": None,
         "recipeId": None,
@@ -361,6 +362,7 @@ def start_preheat(
     basket_config: int = 6,
     product_name: str = "",
     batch_number: str = "",
+    ar_number: str = "",
     recipe_id=None,
     recipe_name: str = "",
     media: Optional[str] = None,
@@ -434,6 +436,7 @@ def start_preheat(
         basketConfig=cfg,
         productName=str(product_name or ""),
         batchNumber=str(batch_number or ""),
+        arNumber=str(ar_number or "").strip(),
         media=media_val,
         mesh=mesh_val,
         recipeId=recipe_id,
@@ -474,6 +477,7 @@ def start_preheat(
             "basketConfig": cfg,
             "productName": product_name,
             "batchNumber": batch_number,
+            "arNumber": str(ar_number or "").strip(),
             "mock": hw.is_mock_mode(),
         },
     )
@@ -498,6 +502,7 @@ def apply_run_setup(
     *,
     product_name: str = "",
     batch_number: str = "",
+    ar_number: str = "",
     mode: Optional[str] = None,
     duration_minutes: Optional[float] = None,
     media: Optional[str] = None,
@@ -519,6 +524,7 @@ def apply_run_setup(
     batch = str(batch_number or "").strip()
     if batch:
         fields["batchNumber"] = batch
+    fields["arNumber"] = str(ar_number or "").strip()
     if set_temperature is not None and str(set_temperature).strip() != "":
         try:
             temp = float(set_temperature)
@@ -712,10 +718,27 @@ def tap_vessel(basket: int, vessel: int) -> Dict[str, Any]:
 
 def stop_test(basket: int, *, aborted: bool = False, reason: str = "") -> Dict[str, Any]:
     basket = int(basket)
-    current = get_run(basket)
-    prior_state = str(current.get("state") or "")
-    if prior_state not in ("RUNNING", "PREHEAT", "READY", "AWAIT_CONFIRM"):
-        return {"ok": False, "error": f"basket {basket} not active", "run": current}
+    # Claim STOPPING under lock so watchdog + HTTP/tap cannot both persist a report.
+    with _lock:
+        if basket not in _runs:
+            _runs[basket] = _empty_run(basket)
+        current = dict(_runs[basket])
+        prior_state = str(current.get("state") or "")
+        if prior_state in ("STOPPING", "COMPLETE", "ABORTED"):
+            saved = _last_saved_reports.get(basket)
+            return {
+                "ok": True,
+                "run": current,
+                "report": None,
+                "savedReport": dict(saved) if isinstance(saved, dict) else saved,
+                "alreadyStopped": True,
+            }
+        if prior_state not in ("RUNNING", "PREHEAT", "READY", "AWAIT_CONFIRM"):
+            return {"ok": False, "error": f"basket {basket} not active", "run": current}
+        run_claim = _runs[basket]
+        run_claim["state"] = "STOPPING"
+        run_claim["updatedAt"] = _now_iso()
+        current = dict(run_claim)
 
     hw.cmd_stop(basket)
     # Release shared-bath ownership so stopping basket 1 never cools basket 2
@@ -833,6 +856,7 @@ def build_report_payload(run: Dict[str, Any]) -> Dict[str, Any]:
     name = run.get("recipeName") or run.get("productName") or f"Basket {basket} Test"
     product = run.get("productName") or name
     batch = run.get("batchNumber") or ""
+    ar_number = str(run.get("arNumber") or "").strip()
     media_val = run.get("media")
     mesh_val = run.get("mesh")
     mean_temp = run.get("meanTemp")
@@ -861,6 +885,7 @@ def build_report_payload(run: Dict[str, Any]) -> Dict[str, Any]:
         "batch1": run.get("batchNumber") if basket == 1 else None,
         "batch2": run.get("batchNumber") if basket == 2 else None,
         "batchNumber": batch,
+        "arNumber": ar_number,
         "media": media_val,
         "mesh": mesh_val,
         "recipe": {
@@ -868,6 +893,7 @@ def build_report_payload(run: Dict[str, Any]) -> Dict[str, Any]:
             "name": name,
             "productName": product,
             "batchNumber": batch,
+            "arNumber": ar_number,
             "media": media_val,
             "mesh": mesh_val,
             "quickTest": not bool(run.get("recipeId")),

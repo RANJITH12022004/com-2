@@ -955,26 +955,28 @@ def _startup_session_power_audit():
                 role = (pending.get("role") or "").strip()
                 audit_time = _audit_time_fields()
                 if audit_service.is_hidden_factory_actor(un, role):
-                    pi_details = "Privileged factory session was active when power was interrupted or the system restarted."
+                    # Factory privileged sessions must never appear in audit trails.
+                    pi_details = None
                 elif un:
                     pi_details = "Unclean shutdown while {} was logged in".format(un)
                 else:
                     pi_details = "Unclean shutdown during active session"
-                audit_service.log_structured_event(
-                    user="--",
-                    role="--",
-                    action="Power interruption logout",
-                    outcome="success",
-                    entity_type="session",
-                    entity_name="power",
-                    details=pi_details,
-                    event_type="compliance",
-                    target_user=un,
-                    extra={"lastKnownRole": role} if role else None,
-                    request_source="system/startup",
-                    timestamp_ms=audit_time.get("timestamp_ms"),
-                    date_time=audit_time.get("date_time"),
-                )
+                if pi_details is not None:
+                    audit_service.log_structured_event(
+                        user="--",
+                        role="--",
+                        action="Power interruption logout",
+                        outcome="success",
+                        entity_type="session",
+                        entity_name="power",
+                        details=pi_details,
+                        event_type="compliance",
+                        target_user=un,
+                        extra={"lastKnownRole": role} if role else None,
+                        request_source="system/startup",
+                        timestamp_ms=audit_time.get("timestamp_ms"),
+                        date_time=audit_time.get("date_time"),
+                    )
                 pending = dict(pending)
                 pending["powerAuditLogged"] = True
                 data_service.write_session_power_audit_pending(pending)
@@ -2848,19 +2850,6 @@ def delete_member(member_id):
         member = data_service.get_member(member_id)
         if not member:
             return jsonify({"error": "Member not found"}), 404
-        verified, verify_err = _require_user_admin_verification()
-        if not verified:
-            _audit_event(
-                action="User disable",
-                outcome="denied",
-                entity_type="member",
-                entity_id=member_id,
-                entity_name=member.get("username") or member.get("name") or "",
-                details=verify_err or "Approval verification required",
-                target_user=member.get("username") or "",
-                before=member,
-            )
-            return jsonify({"error": verify_err}), 403
         before_member = dict(member)
         cur = data_service.get_current_user() or {}
         disabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
@@ -2878,7 +2867,7 @@ def delete_member(member_id):
             target_user=member.get("username") or "",
             before=before_member,
             after=member,
-            signature={"mode": "password_reconfirm", "username": verified.get("username"), "role": verified.get("role")},
+            signature={"mode": "session", "username": str((cur or {}).get("username") or (cur or {}).get("name") or "--"), "role": str((cur or {}).get("role") or "--")},
             extra={
                 "disabledBy": disabled_by,
                 "disabledUser": disabled_user,
@@ -3762,28 +3751,7 @@ def _audit_session_logout(user, reason, *, request_source=None):
     reason = str(reason or "user").strip().lower()
     src = request_source or _audit_request_source()
     if audit_service.is_hidden_factory_actor(un, role):
-        audit_time = _audit_time_fields()
-        if reason == "power_interruption":
-            details = (
-                "Privileged factory session was active when power was interrupted "
-                "or the browser session was refreshed."
-            )
-        else:
-            details = "Privileged factory session ended"
-        audit_service.log_structured_event(
-            user="--",
-            role="--",
-            action="Power interruption logout" if reason == "power_interruption" else "Logout",
-            outcome="success",
-            entity_type="session",
-            entity_name="logout",
-            details=details,
-            event_type="compliance",
-            reason=POWER_INTERRUPTION_REMARKS if reason == "power_interruption" else "",
-            request_source=src,
-            timestamp_ms=audit_time.get("timestamp_ms"),
-            date_time=audit_time.get("date_time"),
-        )
+        # Factory privileged sessions must never appear in audit trails.
         return
     if reason == "inactivity":
         fs = data_service.get_factory_settings() or {}
@@ -4703,6 +4671,12 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     outcome = str(entry.get("outcome") or "").strip().lower()
     details = str(entry.get("details") or "").strip().lower()
     if action == "Login" and "invalid username" in details:
+        return True
+    if "privileged factory session" in details:
+        return True
+    if "factory session started" in details or "factory session ended" in details:
+        return True
+    if "unclean shutdown during factory session" in details:
         return True
     return False
 

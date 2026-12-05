@@ -9,8 +9,8 @@
     <title>Sieve Shaker</title>
     <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
     <link rel="stylesheet" href="/keyboard.css">
-    <link rel="stylesheet" href="/styles.css?v=20261126theme" id="app-main-css"
-        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20261126theme'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
+    <link rel="stylesheet" href="/styles.css?v=20260331profileParity" id="app-main-css"
+        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20260331profileParity'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
 </head>
 
 <body>
@@ -375,6 +375,10 @@
                             <div class="form-group">
                                 <label>Batch Number</label>
                                 <input type="text" id="quick-batch-number" class="input-field" placeholder="">
+                            </div>
+                            <div class="form-group">
+                                <label>AR Number (optional)</label>
+                                <input type="text" id="quick-ar-number" class="input-field" placeholder="Enter AR number">
                             </div>
                             <div class="form-group">
                                 <label>Amplitude (0.5–3.0)</label>
@@ -752,6 +756,10 @@
                                     <label>Batch Number</label>
                                     <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
                                 </div>
+                                <div class="form-group" id="load-recipe-ar-wrap">
+                                    <label for="load-recipe-ar-input">AR Number (optional)</label>
+                                    <input type="text" id="load-recipe-ar-input" class="input-field" placeholder="Enter AR number">
+                                </div>
                                 <div class="role-modal-buttons">
                                     <button type="button" class="btn-role-select btn-role-cancel" onclick="closeBatchNumberModal()">Cancel</button>
                                     <button type="button" class="btn-role-select btn-role-user" onclick="confirmBatchNumberAndLoad()">Load</button>
@@ -775,6 +783,10 @@
                                     <div class="tr-batch-row">
                                         <span class="tr-batch-label">Batch</span>
                                         <span class="tr-batch-val" id="tr-batch-number">--</span>
+                                    </div>
+                                    <div class="tr-batch-row" id="tr-ar-number-wrap">
+                                        <span class="tr-batch-label">AR No</span>
+                                        <span class="tr-batch-val" id="tr-ar-number">N/A</span>
                                     </div>
                                 </div>
                                 <!-- Parameter grid -->
@@ -1046,7 +1058,7 @@
                                     </svg>
                                 </div>
                                 <h3>Reports</h3>
-                                <p>Export currently filtered report list</p>
+                                <p>Export all test, validation, and calibration reports</p>
                             </button>
                             <button id="export-audit-trails-card" class="settings-card settings-recipes" onclick="exportFromSelection('audit')" style="width: 100%;">
                                 <div class="settings-icon">
@@ -1115,6 +1127,10 @@
                                     <tr>
                                         <th>BATCH NO</th>
                                         <td id="report-batch-number" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>AR NO</th>
+                                        <td id="report-ar-number" colspan="3"></td>
                                     </tr>
                                     <tr>
                                         <th>REPORT/TEST START</th>
@@ -1637,25 +1653,16 @@
                                     </svg>
                                 </div>
                                 <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
-                                </div>
-                            </div>
-                            <div class="profile-edit-form">
-                                <div class="form-group full-width">
-                                    <label>Edit Full Name</label>
-                                    <input type="text" id="profile-fullname" class="input-field"
-                                        placeholder="Full name">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label>Password</label>
-                                    <button type="button" class="btn btn-blue btn-block" id="profile-edit-password-btn" onclick="openProfilePasswordResetPage()">Edit Password</button>
+                                    <h2 id="profile-name-display">---</h2>
+                                    <p class="profile-username-line">User ID: <span id="profile-username-display">--</span></p>
+                                    <span id="profile-role-display" class="role-badge">---</span>
                                 </div>
                             </div>
                         </div>
                         <div class="profile-actions">
-                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
-                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
+                            <button type="button" class="btn btn-blue btn-block" id="btn-profile-change-password" onclick="openProfilePasswordChange()">Change Password</button>
+                            <button type="button" class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
+                            <button type="button" class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
                         </div>
                     </div>
                 </div>
@@ -2099,6 +2106,10 @@
                                 <input type="text" id="quick-batch-number" class="input-field" placeholder="">
                             </div>
                             <div class="form-group">
+                                <label>AR Number (optional)</label>
+                                <input type="text" id="quick-ar-number" class="input-field" placeholder="Enter AR number">
+                            </div>
+                            <div class="form-group">
                                 <label>Speed (RPM)</label>
                                 <input type="number" id="quick-recipe-speed" class="input-field" min="20" max="70" placeholder="">
                             </div>
@@ -2309,6 +2320,10 @@
                                 <div class="form-group">
                                     <label>Batch Number</label>
                                     <input type="text" id="load-recipe-batch-input" class="input-field" placeholder="Enter batch number">
+                                </div>
+                                <div class="form-group" id="load-recipe-ar-wrap">
+                                    <label for="load-recipe-ar-input">AR Number (optional)</label>
+                                    <input type="text" id="load-recipe-ar-input" class="input-field" placeholder="Enter AR number">
                                 </div>
                                 <div class="role-modal-buttons">
                                     <button type="button" class="btn-role-select btn-role-cancel" onclick="closeBatchNumberModal()">Cancel</button>
@@ -2623,7 +2638,7 @@
                                     </svg>
                                 </div>
                                 <h3>Reports</h3>
-                                <p>Export currently filtered report list</p>
+                                <p>Export all test, validation, and calibration reports</p>
                             </button>
                             <button id="export-audit-trails-card" class="settings-card settings-recipes" onclick="exportFromSelection('audit')" style="width: 100%;">
                                 <div class="settings-icon">
@@ -2647,7 +2662,7 @@
                 <!-- Report Preview Page -->
                 <div class="page" id="page-report-preview">
                     <div class="reports-container">
-                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report, or tap <strong>Approve later</strong> to leave it under Unapproved Reports for later approval. Print and USB export stay disabled until approval.</div>
+                        <div id="report-pending-lock-banner" class="report-pending-lock-banner" style="display: none;"><strong>Awaiting approval.</strong> Complete Pass/Fail and sign on this screen to approve the report. You cannot leave or log out until approved. If power is interrupted during a completed test awaiting approval, the report will be saved as Aborted (power interruption). Operator aborts stay Aborted.</div>
                         <div class="report-preview-container report-print-template" id="report-content">
                             <pre id="report-a4-text-preview" class="report-a4-text-preview" style="display: none;"></pre>
                             <div id="report-legacy-preview">
@@ -2691,6 +2706,10 @@
                                     <tr>
                                         <th>BATCH NO</th>
                                         <td id="report-batch-number" colspan="3"></td>
+                                    </tr>
+                                    <tr>
+                                        <th>AR NO</th>
+                                        <td id="report-ar-number" colspan="3"></td>
                                     </tr>
                                     <tr>
                                         <th>REPORT/TEST START</th>
@@ -3244,41 +3263,7 @@
                 </div>
 
                 <!-- User Profile Page -->
-                <div class="page" id="page-user-profile">
-                    <div class="profile-dashboard-container">
-                        <div class="profile-dashboard-left">
-                            <div class="current-user-header">
-                                <div class="user-avatar-large">
-                                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                        stroke-width="2">
-                                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-                                        <circle cx="12" cy="7" r="4"></circle>
-                                    </svg>
-                                </div>
-                                <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
-                                </div>
-                            </div>
-                            <div class="profile-edit-form">
-                                <div class="form-group full-width">
-                                    <label>Edit Full Name</label>
-                                    <input type="text" id="profile-fullname" class="input-field"
-                                        placeholder="Full name">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label>Password</label>
-                                    <button type="button" class="btn btn-blue btn-block" id="profile-edit-password-btn" onclick="openProfilePasswordResetPage()">Edit Password</button>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="profile-actions">
-                            <button class="btn btn-blue btn-block" onclick="saveUserProfile()">Save</button>
-                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
-                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
-                        </div>
-                    </div>
-                </div>
+                
 
                 <!-- Manage Profiles Page -->
                 <div class="page" id="page-manage-members">
@@ -3694,7 +3679,7 @@
     <script src="/keyboard.js?v=6"></script>
     <script src="/input-focus.js?v=1"></script>
     <script src="/rbac.js?v=11"></script>
-    <script src="/script.js?v=20261126theme"></script>
+    <script src="/script.js?v=20260331exportAllReports"></script>
     <script src="/shaker_ui.js?v=20"></script>
 </body>
 

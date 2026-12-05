@@ -73,14 +73,12 @@ A4_TEXT_WIDTH = 80
 THERMAL_POST_PRINT_FEED_LINES = 3
 # ESC/POS raster width for 58mm thermal (must be multiple of 8).
 THERMAL_RASTER_WIDTH = 384
-THERMAL_LOGO_PRINT_WIDTH = 240  # centered Rise Lab logo on thermal slip
+THERMAL_LOGO_PRINT_WIDTH = 384  # full RLE mark + RAISE LAB EQUIPMENT across slip
 _ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 _THERMAL_LOGO_CANDIDATES = (
-    _ASSETS_DIR / "rle_logo.png",
-    _ASSETS_DIR / "imiages" / "rle_logo.png",
     _ASSETS_DIR / "rle_favicon.png",
     _ASSETS_DIR / "favicon-32.png",
-    _ASSETS_DIR / "apple-touch-icon.png",
+    _ASSETS_DIR / "rle_logo.png",
 )
 
 _PRINTER_INIT_SEQ = b"\x1b\x40"
@@ -292,22 +290,9 @@ def _send_bytes_chunked_raw(ser, data: bytes, baud: int, chunk_size: int = 512) 
             time.sleep(delay)
 
 
-def _strip_thermal_logo_marker(text: str) -> str:
-    return "\n".join(
-        ln for ln in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-        if str(ln).strip() != "[LOGO]"
-    )
-
-
 def _send_thermal_logo(ser, baud: int) -> bool:
-    raster = get_thermal_logo_raster()
-    if not raster:
-        return False
-    _send_bytes_chunked_raw(ser, raster, baud, chunk_size=512 if baud <= 9600 else 1024)
-    ser.write(b"\n")
-    ser.flush()
-    time.sleep(0.05)
-    return True
+    """Disabled: thermal slips use text 'RAISE LAB EQUIPMENT' instead of logo raster."""
+    return False
 
 
 def _send_bytes_chunked(ser, data: bytes, baud: int, chunk_size: int = 64) -> None:
@@ -1679,8 +1664,8 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
         title = "DISINTEGRATION TEST REPORT"
     lines: list = []
     if thermal:
-        # Logo raster already includes RAISE LAB EQUIPMENT — do not repeat the brand line.
-        lines.extend([sep, "Tablet Disintegration Tester", ""])
+        # Text brand line (no raster logo) — same approach as friability/dissolution/tapdensity.
+        lines.extend([sep, "RAISE LAB EQUIPMENT", "Tablet Disintegration Tester", ""])
     else:
         lines.extend([sep, "RAISE LAB EQUIPMENT".center(width), "Tablet Disintegration Tester".center(width), ""])
     lines.append(title if thermal else title.center(width))
@@ -1771,6 +1756,14 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
             b2 = (td.get("batchNumber2") if isinstance(td, dict) else None) or recipe.get("batchNumber2")
             if b1 or b2:
                 batch_no = f"D1: {b1 or '--'}" + (f" | D2: {b2}" if b2 else "")
+        ar_no = (
+            derived.get("arNumber")
+            or report_data.get("arNumber")
+            or recipe.get("arNumber")
+            or (td.get("arNumber") if isinstance(td, dict) else None)
+        )
+        if ar_no in (None, ""):
+            ar_no = "N/A"
         product_name = (
             derived.get("productName")
             or report_data.get("productName")
@@ -1807,6 +1800,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 "TEST INFORMATION",
                 f"Product: {product_name}",
                 f"Batch No: {batch_no}",
+                f"AR No: {ar_no}",
                 f"Media: {media_val}",
                 f"Mesh: {mesh_val}",
                 f"Basket: {info_basket}",
@@ -1828,6 +1822,7 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
                 [
                     ("Product", product_name),
                     ("Batch No", batch_no),
+                    ("AR No", ar_no),
                     ("Media", media_val),
                     ("Mesh", mesh_val),
                     ("Basket", info_basket),
@@ -2039,7 +2034,7 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, _strip_thermal_logo_marker(data.decode("utf-8", errors="replace")), baud)
+                _send_text_to_thermal(ser, data.decode("utf-8", errors="replace"), baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:
@@ -2099,7 +2094,7 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
+                _send_text_to_thermal(ser, text, baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:
@@ -2281,7 +2276,7 @@ def print_recipe_thermal(recipe_data: Dict[str, Any], printer_port: Optional[str
                 _send_printer_init(ser)
                 time.sleep(0.2)
                 _send_thermal_logo(ser, baud)
-                _send_text_to_thermal(ser, _strip_thermal_logo_marker(text), baud)
+                _send_text_to_thermal(ser, text, baud)
                 time.sleep(0.5)
                 return {"success": True, "port": port}
             finally:

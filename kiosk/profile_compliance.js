@@ -1211,11 +1211,8 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
-                } else {
-                    show('Account enabled. Set a temporary password for this user.', 'Enable');
-                }
+                show('Account enabled.', 'Enable');
+                if (typeof goToPage === 'function') goToPage('manage-members');
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
@@ -1418,7 +1415,10 @@ function exportAuditTrails() {
 
     var titleText = 'Export Audit';
     if (typeof beginKioskExportGuard === 'function') beginKioskExportGuard();
-    _ensureExportApprovalToken().then(function (token) {
+    var ensureTok = (typeof _ensureExportApprovalToken === 'function')
+        ? _ensureExportApprovalToken()
+        : Promise.reject(new Error('Export approval is not available on this build.'));
+    ensureTok.then(function (token) {
         if (role !== 'factory' && !token) {
             if (typeof endKioskExportGuard === 'function') endKioskExportGuard();
             showModalCompat('Export cancelled — approval is required.', titleText);
@@ -1545,8 +1545,12 @@ function exportAuditTrails() {
             if (typeof endKioskExportGuard === 'function') endKioskExportGuard();
             showModalCompat(_friendlyExportError(err), titleText);
         });
-    }).catch(function () {
+    }).catch(function (err) {
         if (typeof endKioskExportGuard === 'function') endKioskExportGuard();
+        if (err) {
+            var msg = (err && err.message) ? String(err.message) : 'Export approval failed.';
+            showModalCompat(msg, titleText);
+        }
     });
 }
 

@@ -99,6 +99,9 @@ def register_recipes_routes(bp, kiosk):
             if tok_err:
                 code = 403 if "second person" in str(tok_err).lower() else 401
                 return jsonify({"error": tok_err}), code
+            conflict = kiosk._recipe_name_conflict(processed)
+            if conflict is not None:
+                return conflict
             recipe_id = data_service.save_recipe(processed)
             if audit_created:
                 audit_created(processed, recipe_id)
@@ -148,6 +151,9 @@ def register_recipes_routes(bp, kiosk):
             if tok_err:
                 code = 403 if "second person" in str(tok_err).lower() else 401
                 return jsonify({"error": tok_err}), code
+            conflict = kiosk._recipe_name_conflict(processed, exclude_id=recipe_id)
+            if conflict is not None:
+                return conflict
             data_service.save_recipe(processed)
             if audit_edited:
                 audit_edited(before_recipe, processed, recipe_id)

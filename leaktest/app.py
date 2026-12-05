@@ -961,26 +961,28 @@ def _startup_session_power_audit():
             if pending and not pending.get("powerAuditLogged"):
                 audit_time = _audit_time_fields()
                 if audit_service.is_hidden_factory_actor(un, role):
-                    pi_details = "Privileged factory session was active when power was interrupted or the system restarted."
+                    # Factory privileged sessions must never appear in audit trails.
+                    pi_details = None
                 elif un:
                     pi_details = "Unclean shutdown while {} was logged in".format(un)
                 else:
                     pi_details = "Unclean shutdown during active session"
-                audit_service.log_structured_event(
-                    user="--",
-                    role="--",
-                    action="Power interruption",
-                    outcome="success",
-                    entity_type="session",
-                    entity_name="power",
-                    details=pi_details,
-                    event_type="compliance",
-                    target_user=un,
-                    extra={"lastKnownRole": role} if role else None,
-                    request_source="system/startup",
-                    timestamp_ms=audit_time.get("timestamp_ms"),
-                    date_time=audit_time.get("date_time"),
-                )
+                if pi_details is not None:
+                    audit_service.log_structured_event(
+                        user="--",
+                        role="--",
+                        action="Power interruption",
+                        outcome="success",
+                        entity_type="session",
+                        entity_name="power",
+                        details=pi_details,
+                        event_type="compliance",
+                        target_user=un,
+                        extra={"lastKnownRole": role} if role else None,
+                        request_source="system/startup",
+                        timestamp_ms=audit_time.get("timestamp_ms"),
+                        date_time=audit_time.get("date_time"),
+                    )
                 if pending:
                     pending = dict(pending)
                     pending["powerAuditLogged"] = True
@@ -1919,6 +1921,28 @@ def get_recipes():
         return jsonify({"error": str(e)}), 500
 
 
+def _recipe_display_name(recipe) -> str:
+    return str((recipe or {}).get("productName") or (recipe or {}).get("name") or "").strip()
+
+
+def _recipe_name_conflict(processed, exclude_id=None):
+    """Return a Flask error response when another active recipe already uses this name."""
+    name = _recipe_display_name(processed).lower()
+    if not name:
+        return jsonify({"error": "Recipe name is required."}), 400
+    skip = data_service._norm_recipe_id(exclude_id)
+    for existing in data_service.list_recipes(status="active") or []:
+        if str((existing or {}).get("status") or "active").strip().lower() == "disabled":
+            continue
+        if skip is not None and data_service._norm_recipe_id(existing.get("id")) == skip:
+            continue
+        if _recipe_display_name(existing).lower() == name:
+            return jsonify({
+                "error": "A recipe with this name is already saved.",
+            }), 409
+    return None
+
+
 @app.route("/api/data/recipes", methods=["POST"])
 def create_recipe():
     try:
@@ -1939,6 +1963,9 @@ def create_recipe():
         if tok_err:
             code = 403 if "second person" in str(tok_err).lower() else 401
             return jsonify({"error": tok_err}), code
+        conflict = _recipe_name_conflict(processed)
+        if conflict is not None:
+            return conflict
         recipe_id = data_service.save_recipe(processed)
         rd = format_recipe_audit_details(processed, recipe_id=recipe_id)
         create_time = _audit_time_fields()
@@ -2008,6 +2035,9 @@ def update_recipe(recipe_id):
         if tok_err:
             code = 403 if "second person" in str(tok_err).lower() else 401
             return jsonify({"error": tok_err}), code
+        conflict = _recipe_name_conflict(processed, exclude_id=recipe_id)
+        if conflict is not None:
+            return conflict
         existing = data_service.get_recipe(recipe_id)
         data_service.save_recipe(processed)
         rd = diff_recipe_audit_details(existing, processed, recipe_id=recipe_id)
@@ -2726,19 +2756,6 @@ def delete_member(member_id):
         member = data_service.get_member(member_id)
         if not member:
             return jsonify({"error": "Member not found"}), 404
-        verified, verify_err = _require_user_admin_verification()
-        if not verified:
-            _audit_event(
-                action="User disable",
-                outcome="denied",
-                entity_type="member",
-                entity_id=member_id,
-                entity_name=member.get("username") or member.get("name") or "",
-                details=verify_err or "Approval verification required",
-                target_user=member.get("username") or "",
-                before=member,
-            )
-            return jsonify({"error": verify_err}), 403
         before_member = dict(member)
         cur = data_service.get_current_user() or {}
         disabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
@@ -2756,7 +2773,7 @@ def delete_member(member_id):
                     details=deleted.get("error") or "Failed to delete fingerprint template from sensor",
                     target_user=member.get("username") or "",
                     before=before_member,
-                    signature={"mode": "password_reconfirm", "username": verified.get("username"), "role": verified.get("role")},
+                    signature={"mode": "session", "username": str((cur or {}).get("username") or (cur or {}).get("name") or "--"), "role": str((cur or {}).get("role") or "--")},
                     extra={"templateId": template_id},
                 )
                 return jsonify({
@@ -2775,7 +2792,7 @@ def delete_member(member_id):
             target_user=member.get("username") or "",
             before=before_member,
             after=member,
-            signature={"mode": "password_reconfirm", "username": verified.get("username"), "role": verified.get("role")},
+            signature={"mode": "session", "username": str((cur or {}).get("username") or (cur or {}).get("name") or "--"), "role": str((cur or {}).get("role") or "--")},
             extra={
                 "templateIdFreed": template_id,
                 "disabledBy": disabled_by,
@@ -3685,20 +3702,8 @@ def logout():
             un = (user.get("username") or user.get("name") or "").strip()
             role = (user.get("role") or "").strip()
             if audit_service.is_hidden_factory_actor(un, role):
-                audit_time = _audit_time_fields()
-                audit_service.log_structured_event(
-                    user="--",
-                    role="--",
-                    action="Logout",
-                    outcome="success",
-                    entity_type="session",
-                    entity_name="logout",
-                    details="Privileged factory session ended",
-                    event_type="compliance",
-                    request_source="POST /api/data/auth/logout",
-                    timestamp_ms=audit_time.get("timestamp_ms"),
-                    date_time=audit_time.get("date_time"),
-                )
+                # Factory privileged sessions must never appear in audit trails.
+                pass
             else:
                 if reason == "inactivity":
                     fs = data_service.get_factory_settings() or {}
@@ -4673,6 +4678,12 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     outcome = str(entry.get("outcome") or "").strip().lower()
     details = str(entry.get("details") or "").strip().lower()
     if action == "Login" and "invalid username" in details:
+        return True
+    if "privileged factory session" in details:
+        return True
+    if "factory session started" in details or "factory session ended" in details:
+        return True
+    if "unclean shutdown during factory session" in details:
         return True
     return False
 
@@ -6342,7 +6353,8 @@ def biometric_enroll():
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         before_member = dict(member)
         status = str(member.get("status") or "active").strip().lower()
-        if status != "active":
+        enable_pending = bool(isinstance(payload, dict) and (payload.get("enablePending") or payload.get("allowDisabled") or payload.get("enableFlow")))
+        if status != "active" and not (enable_pending and status == "disabled"):
             _audit_event(action="Biometric enroll", outcome="denied", entity_type="member", entity_id=member.get("id"), entity_name=username, details="Member account is not active", target_user=username, before=before_member)
             return jsonify({"ok": False, "error": "Member account is not active"}), 403
         try:
@@ -6427,7 +6439,8 @@ def biometric_enroll_capture():
             return jsonify({"ok": False, "error": "Member not found for the provided username"}), 404
         if member:
             status = str(member.get("status") or "active").strip().lower()
-            if status != "active":
+            enable_pending = bool(isinstance(payload, dict) and (payload.get("enablePending") or payload.get("allowDisabled") or payload.get("enableFlow")))
+            if status != "active" and not (enable_pending and status == "disabled"):
                 return jsonify({"ok": False, "error": "Member account is not active"}), 403
             before_member = dict(member)
         else:

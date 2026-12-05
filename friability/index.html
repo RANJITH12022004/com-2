@@ -7,8 +7,8 @@
     <meta name="viewport"
         content="width=1024, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Friability Tester</title>
-    <link rel="stylesheet" href="/styles.css?v=20261128ux" id="app-main-css"
-        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20261128ux'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
+    <link rel="stylesheet" href="/styles.css?v=20260331profileParity" id="app-main-css"
+        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20260331profileParity'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
 </head>
 
 <body>
@@ -1008,7 +1008,7 @@
                                     </svg>
                                 </div>
                                 <h3>Reports</h3>
-                                <p>Export currently filtered report list</p>
+                                <p>Export all test, validation, and calibration reports</p>
                             </button>
                             <button id="export-audit-trails-card" class="settings-card settings-recipes" onclick="exportFromSelection('audit')" style="width: 100%;">
                                 <div class="settings-icon">
@@ -1647,26 +1647,16 @@
                                     </svg>
                                 </div>
                                 <div class="user-info-text">
-                                    <h2 id="profile-name-display">Factory</h2>
-                                    <span id="profile-role-display" class="role-badge">Factory</span>
-                                </div>
-                            </div>
-                            <div class="profile-edit-form">
-                                <div class="form-group full-width">
-                                    <label>Edit Full Name</label>
-                                    <input type="text" id="profile-fullname" class="input-field"
-                                        placeholder="Full name">
-                                </div>
-                                <div class="form-group full-width">
-                                    <label>Password</label>
-                                    <button type="button" class="btn btn-blue btn-block" id="profile-edit-password-btn" onclick="openProfilePasswordResetPage()">Edit Password</button>
+                                    <h2 id="profile-name-display">---</h2>
+                                    <p class="profile-username-line">User ID: <span id="profile-username-display">--</span></p>
+                                    <span id="profile-role-display" class="role-badge">---</span>
                                 </div>
                             </div>
                         </div>
                         <div class="profile-actions">
-                            <button class="btn btn-blue btn-block" onclick="saveUserProfile()">Save</button>
-                            <button class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
-                            <button class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
+                            <button type="button" class="btn btn-blue btn-block" id="btn-profile-change-password" onclick="openProfilePasswordChange()">Change Password</button>
+                            <button type="button" class="btn btn-orange btn-block" onclick="goToPage('manage-members')">Manage Profiles</button>
+                            <button type="button" class="btn btn-blue btn-block" onclick="openAddMember()">Add Members</button>
                         </div>
                     </div>
                 </div>
@@ -1881,7 +1871,7 @@
                             </div>
                         </div>
                         <div id="user-groups-empty-state" class="empty-state" style="display:none;">No active profile powers yet. Create one to use as a permission blueprint.</div>
-<table id="user-groups-table" class="member-table" style="width:100%;">
+<table id="user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -1905,7 +1895,7 @@
                             </div>
                         </div>
                         <div id="disabled-user-groups-empty-state" class="empty-state" style="display:none;">No disabled profile powers.</div>
-                        <table id="disabled-user-groups-table" class="member-table" style="width:100%;">
+                        <table id="disabled-user-groups-table" class="members-table" style="width:100%;">
                             <thead>
                                 <tr>
                                     <th>Group Name</th>
@@ -2154,7 +2144,7 @@
     <script src="/keyboard.js?v=5"></script>
     <script src="/input-focus.js?v=1"></script>
     <script src="/rbac.js?v=10"></script>
-    <script src="/script.js?v=20261128prod3"></script>
+    <script src="/script.js?v=20260331exportAllReports"></script>
 </body>
 
 </html>

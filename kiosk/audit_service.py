@@ -20,6 +20,9 @@ _legacy_audit_log_path = None
 AUDIT_LOG_CAP = 5000
 FACTORY_USERNAME = "RLERLT"
 FACTORY_ROLE = "Factory"
+# Drop identical rows written within this window (dual client/server or double _audit calls).
+_AUDIT_DEDUPE_WINDOW_MS = 2000
+_recent_audit_keys = {}
 
 
 def _is_suppressed_actor(user: Optional[str], role: Optional[str]) -> bool:
@@ -38,6 +41,20 @@ def _is_suppressed_actor(user: Optional[str], role: Optional[str]) -> bool:
 def is_hidden_factory_actor(user: Optional[str], role: Optional[str]) -> bool:
     """True when this user/role pair is the hidden factory actor (UI/export filter)."""
     return _is_suppressed_actor(user, role)
+
+
+def _is_privileged_factory_session_text(details: Optional[str]) -> bool:
+    """True for anonymized factory session start/end/power rows that must never be stored."""
+    d = (details or "").strip().lower()
+    if not d:
+        return False
+    return (
+        "privileged factory session" in d
+        or "factory session started" in d
+        or "factory session ended" in d
+        or "unclean shutdown during factory session" in d
+    )
+
 
 
 def init(config):
@@ -396,16 +413,33 @@ def log_structured_event(
         return
     if _is_suppressed_actor(user, role):
         return
+    if _is_privileged_factory_session_text(details):
+        return
     ts = int(timestamp_ms if timestamp_ms is not None else (time.time() * 1000))
+    user_s = (user or "--").strip()
+    role_s = (role or "--").strip()
+    action_s = (action or "").strip()
+    details_s = (details or "").strip()
+    dedupe_key = "|".join((user_s.lower(), role_s.lower(), action_s.lower(), details_s.lower()))
+    prev_ts = int(_recent_audit_keys.get(dedupe_key) or 0)
+    if prev_ts and abs(ts - prev_ts) <= _AUDIT_DEDUPE_WINDOW_MS:
+        return
+    _recent_audit_keys[dedupe_key] = ts
+    # Bound memory: drop stale keys occasionally.
+    if len(_recent_audit_keys) > 500:
+        cutoff = ts - (_AUDIT_DEDUPE_WINDOW_MS * 5)
+        for k, v in list(_recent_audit_keys.items()):
+            if int(v or 0) < cutoff:
+                _recent_audit_keys.pop(k, None)
     dt_str = (date_time or "").strip() or datetime.now().strftime("%d/%m/%Y %H:%M:%S")
     entry = {
         "id": "audit-{}-{}".format(ts, str(ts % 10000)),
         "timestamp": ts,
         "dateTime": dt_str,
-        "user": (user or "--").strip(),
-        "role": (role or "--").strip(),
-        "action": (action or "").strip(),
-        "details": (details or "").strip(),
+        "user": user_s,
+        "role": role_s,
+        "action": action_s,
+        "details": details_s,
         "eventType": (event_type or "").strip(),
         "entityType": (entity_type or "").strip(),
         "entityId": "" if entity_id is None else str(entity_id),
@@ -573,9 +607,53 @@ def _destroy_audit_database() -> None:
     _ensure_db_schema()
 
 
-def clear_all_entries() -> int:
-    """Delete the entire audit trail (DB + legacy/export files). Used by factory reset."""
+def _wipe_audit_db_dir(db_dir: pathlib.Path) -> None:
+    """Delete audit_log.db (+ WAL/SHM/bak) under one directory."""
+    if not db_dir:
+        return
+    try:
+        db_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        if not db_dir.is_dir():
+            return
+    for path in list(db_dir.glob("audit_log.db*")):
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+
+
+def clear_audit_export_schedule() -> None:
+    """Remove pending audit export purge schedule (factory reset)."""
+    path = _audit_export_schedule_path()
+    if path.is_file():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    # Also clear schedule copies under alternate storage roots when present.
+    if _storage_dir:
+        for sibling in (_storage_dir, _storage_dir.parent / "storage"):
+            alt = sibling / AUDIT_EXPORT_SCHEDULE_FILE
+            if alt.is_file():
+                try:
+                    alt.unlink()
+                except OSError:
+                    pass
+
+
+def clear_all_entries(extra_db_dirs: Optional[List[pathlib.Path]] = None) -> int:
+    """Delete the entire audit trail (DB + legacy/export files). Used by factory reset.
+
+    When ``extra_db_dirs`` is provided (USB + SD layouts), wipe audit DB artifacts
+    in every directory so a stale mirror cannot resurrect entries.
+    """
     before = entry_count()
+    try:
+        clear_audit_export_schedule()
+    except Exception:
+        pass
     _remove_audit_legacy_files()
 
     if _audit_db_path and _audit_db_path.exists():
@@ -599,6 +677,25 @@ def clear_all_entries() -> int:
 
     _remove_audit_legacy_files()
     _remove_audit_db_artifacts()
+
+    seen = set()
+    dirs: List[pathlib.Path] = []
+    if _db_dir is not None:
+        dirs.append(_db_dir)
+    for raw in extra_db_dirs or []:
+        if raw:
+            dirs.append(pathlib.Path(raw))
+    for db_dir in dirs:
+        try:
+            key = str(db_dir.resolve())
+        except OSError:
+            key = str(db_dir)
+        if key in seen:
+            continue
+        seen.add(key)
+        _wipe_audit_db_dir(db_dir)
+
+    # Recreate empty schema on the active DB path after full wipe.
     _ensure_db_schema()
     return before
 
