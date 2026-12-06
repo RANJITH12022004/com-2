@@ -252,6 +252,15 @@ def _load_json_file(filepath: pathlib.Path, default=None):
                 return mirrored
     data = _json_usable(path)
     if data is not None:
+        # USB may keep a literal {} for checkpoints after power loss; prefer durable.
+        if (
+            path.name in ("test_run.json", "validation_run.json")
+            and path.parent != _DURABLE_DIR
+            and _is_empty_checkpoint(data)
+        ):
+            mirrored = _json_usable(_DURABLE_DIR / path.name)
+            if mirrored is not None and not _is_empty_checkpoint(mirrored):
+                return mirrored
         return data
     if path.name in _DURABLE_JSON_NAMES and path.parent != _DURABLE_DIR:
         mirrored = _json_usable(_DURABLE_DIR / path.name)
@@ -321,6 +330,26 @@ def _json_usable(path: pathlib.Path):
             return json.load(f)
     except Exception:
         return None
+
+
+def _is_empty_checkpoint(data) -> bool:
+    """True for missing/{} checkpoints that must not block durable restore.
+
+    After a hard power cut the USB stick often keeps a literal ``{}`` while the
+    ext4 durable copy still holds the mid-test RUNNING snapshot. Treating ``{}``
+    as usable skipped restore and dropped the aborted report entirely.
+    """
+    if not isinstance(data, dict) or not data:
+        return True
+    if data.get("type") or data.get("baskets") or data.get("reports"):
+        return False
+    if data.get("_checkpointPhase") or data.get("_pendingReportId") is not None:
+        return False
+    if data.get("status") or data.get("testData") or data.get("productName"):
+        return False
+    if data.get("phase") or data.get("stroke") or data.get("temp"):
+        return False
+    return True
 
 
 def _atomic_write_json(filepath: pathlib.Path, data) -> None:
@@ -481,6 +510,12 @@ def _restore_json_from_durable(filename: str) -> None:
     mirror = _DURABLE_DIR / filename
     usb_data = _json_usable(usb)
     mirror_data = _json_usable(mirror)
+    # Checkpoint files: a literal {} on VFAT is not a real checkpoint.
+    if filename in ("test_run.json", "validation_run.json"):
+        if _is_empty_checkpoint(usb_data):
+            usb_data = None
+        if _is_empty_checkpoint(mirror_data):
+            mirror_data = None
     pending = _is_usb_pending(filename)
     if mirror_data is not None and (usb_data is None or pending):
         if _dir_writable(usb.parent):
@@ -1614,7 +1649,7 @@ def record_successful_login(username: str) -> Optional[Dict[str, Any]]:
 
 
 def unlock_member(member_id: int) -> Dict[str, Any]:
-    """Set member status to active and clear failed login attempts."""
+    """Reactivate a locked account; admin must then set a temporary password."""
     m = get_member(member_id)
     if not m:
         raise ValueError("Member not found")
@@ -1622,6 +1657,27 @@ def unlock_member(member_id: int) -> Dict[str, Any]:
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
     m["failedAttempts"] = 0
+    # Temp password + mustChangePassword are applied by reset-password after unlock.
+    _save_member_record(m)
+    return m
+
+
+def apply_admin_temporary_password(member_id: int, new_password: str) -> Dict[str, Any]:
+    """Set an admin temporary password and require the user to change it on next login."""
+    m = get_member(member_id)
+    if not m:
+        raise ValueError("Member not found")
+    if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
+        raise ValueError("The factory user cannot be modified.")
+    pwd = str(new_password or "")
+    if not pwd:
+        raise ValueError("New password is required.")
+    m["password"] = pwd
+    m["passwordLastChangedAt"] = datetime.utcnow().isoformat() + "Z"
+    m["status"] = "active"
+    m["failedAttempts"] = 0
+    m["mustChangePassword"] = True
+    _set_creation_password_commitment(m, pwd)
     _save_member_record(m)
     return m
 
@@ -1639,7 +1695,7 @@ def disable_member(member_id: int) -> Dict[str, Any]:
 
 
 def enable_member(member_id: int) -> Dict[str, Any]:
-    """Set member status to active and clear failed login attempts."""
+    """Reactivate a disabled account; admin must then set a temporary password."""
     m = get_member(member_id)
     if not m:
         raise ValueError("Member not found")
@@ -1647,6 +1703,7 @@ def enable_member(member_id: int) -> Dict[str, Any]:
         raise ValueError("The factory user cannot be modified.")
     m["status"] = "active"
     m["failedAttempts"] = 0
+    # Temp password + mustChangePassword are applied by reset-password after enable.
     _save_member_record(m)
     return m
 

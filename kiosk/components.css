@@ -1250,7 +1250,7 @@ select.input-field {
     min-height: 297mm;
     background: white;
     color: black;
-    padding: 12mm;
+    padding: 20mm;
     margin: 12px 0;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
     font-family: 'Times New Roman', serif;
@@ -1466,7 +1466,7 @@ select.input-field {
 
 @page {
     size: A4;
-    margin: 15mm;
+    margin: 12mm;
 }
 
 @media print {
@@ -1513,7 +1513,6 @@ select.input-field {
         min-height: auto !important;
         max-height: none !important;
         margin: 0 !important;
-        padding: 8mm !important;
         box-shadow: none !important;
         page-break-inside: auto;
     }

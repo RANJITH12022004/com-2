@@ -3357,7 +3357,7 @@ body {
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     width: fit-content;
     max-width: min(100%, 220mm);
     margin: 24px auto;
@@ -4428,7 +4428,7 @@ body.keyboard-open #page-member-biometric.active {
     scroll-padding-bottom: calc(var(--osk-panel-height, 300px) + var(--osk-bottom-offset, -7px) + 8px);
 }
 
-/* Validation / calibration / wizard pages — scroll via .page-content */
+/* Validation / calibration / wizard / recipe pages — scroll via .page-content */
 #page-validate-type-select.active,
 #page-usp1-detail.active,
 #page-usp2-detail.active,
@@ -4438,6 +4438,7 @@ body.keyboard-open #page-member-biometric.active {
 #page-create-recipe-step1.active,
 #page-create-recipe-step2.active,
 #page-create-recipe-step3.active,
+#page-quick-test.active,
 #page-quick-test-steps.active,
 #page-approval-verify.active {
     display: flex;
@@ -7283,7 +7284,7 @@ input[type="number"] {
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     width: fit-content;
     max-width: min(100%, 220mm);
     margin: 24px auto;
@@ -10453,53 +10454,61 @@ body.keyboard-open {
     margin: 2px 0 0;
 }
 
-/* Create recipe — single scroll + sticky actions (7″ CFR) */
+/* Create recipe / Quick test — same scroll stitch as Factory Settings:
+   parent .page-content is the only scroller (no nested recipe scrollbar). */
 .page-content:has(#page-create-recipe-step1.active),
 .page-content:has(#page-quick-test.active) {
     padding: 8px 12px;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
 }
 
+#page-create-recipe-step1.active,
+#page-quick-test.active,
 .dt-setup-form-page.active {
     display: flex;
     flex-direction: column;
-    height: 100%;
-    min-height: 0;
-    overflow: hidden;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+    touch-action: pan-y;
 }
 
 .dt-setup-form-page .dt-recipe-shell {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
     width: 100%;
     max-width: 860px;
     margin: 0 auto;
     gap: 0;
     padding: 0;
     box-sizing: border-box;
-}
-
-.dt-setup-form-page .dt-recipe-scroll {
-    flex: 1 1 auto;
     min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-    padding: 4px 4px 12px;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+    overflow: visible;
 }
 
-.dt-setup-form-page .dt-recipe-scroll::-webkit-scrollbar {
-    width: 6px;
+.dt-setup-form-page .dt-recipe-scroll,
+#dt-recipe-scroll,
+#dt-qt-scroll {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    padding: 4px 8px 12px 4px;
+    /* Kill any leftover nested scrollbar chrome — page-content owns scrolling. */
+    scrollbar-width: none;
 }
 
-.dt-setup-form-page .dt-recipe-scroll::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 184, 0.4);
-    border-radius: 6px;
+.dt-setup-form-page .dt-recipe-scroll::-webkit-scrollbar,
+#dt-recipe-scroll::-webkit-scrollbar,
+#dt-qt-scroll::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
 }
 
 .dt-setup-form-page .dt-recipe-block {

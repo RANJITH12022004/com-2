@@ -2895,7 +2895,7 @@ body {
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
     font-size: 11pt;
-    line-height: 1.2;
+    line-height: 1.35;
     width: fit-content;
     max-width: min(100%, 220mm);
     margin: 24px auto;

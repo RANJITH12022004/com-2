@@ -293,6 +293,14 @@ def _audit_actor():
     }
 
 
+def _print_operator_identity():
+    """Logged-in person sending this report to the printer."""
+    actor = _audit_actor()
+    name = (actor.get("name") or "").strip() or "--"
+    username = (actor.get("user") or "").strip() or "--"
+    return {"name": name, "username": username}
+
+
 def _sanitize_audit_payload(value):
     if isinstance(value, dict):
         out = {}
@@ -805,7 +813,7 @@ def _audit_unclean_shutdown_aborted_report(report: dict) -> None:
             ctx,
             remarks or OPERATOR_ABORT_REMARKS,
         )
-        _audit(None, None, "Report aborted", detail)
+        _audit("System", "System", "Report aborted", detail)
         return
     duration = report.get("duration")
     if duration in (None, ""):
@@ -816,25 +824,54 @@ def _audit_unclean_shutdown_aborted_report(report: dict) -> None:
             duration = "00:00:00"
     start_ts = report.get("testStartTime") or report.get("createdAt") or "--"
     end_ts = report.get("testEndTime") or report.get("completedAt") or "--"
-    pl_detail = (
-        "{} | power interruption | duration {} | start {} | end {} | "
-        "system auto-approved | remarks: {}"
-    ).format(
-        ctx,
-        duration,
-        start_ts,
-        end_ts,
-        remarks or POWER_INTERRUPTION_REMARKS,
-    )
-    # Product audit vocabulary: report is saved after power interruption recovery.
-    _audit(None, None, "Report saved", pl_detail)
-    _audit(None, None, "Report aborted (power loss)", pl_detail)
+    rem = remarks or POWER_INTERRUPTION_REMARKS
+    # Strict hardness action strings only.
+    hardness_detail = (
+        "Power interruption report saved | {} | duration: {} | "
+        "start: {} | end: {} | unclean shutdown | status: aborted | remarks: {} | "
+        "approved by System (power interruption)"
+    ).format(ctx, duration, start_ts, end_ts, rem)
+    _audit("--", "--", "Power interruption", hardness_detail)
+    _audit("--", "--", "Report aborted (power loss)", hardness_detail)
 
 
 def _audit_power_loss_aborted_report(report: dict) -> None:
     """Backward-compatible alias."""
     _audit_unclean_shutdown_aborted_report(report)
 
+
+def _audit_power_interruption_logout(user_info: dict, request_source: str = "system/startup") -> None:
+    """Hardness-parity: user logged out due to power interruption."""
+    user_info = user_info if isinstance(user_info, dict) else {}
+    un = (user_info.get("username") or user_info.get("name") or "").strip()
+    role = (user_info.get("role") or "").strip()
+    audit_time = _audit_time_fields()
+    if audit_service.is_hidden_factory_actor(un, role):
+        return
+    if un:
+        details = "User logged out due to {}: {}".format(POWER_INTERRUPTION_REMARKS, un)
+        actor_user, actor_role = un, (role or "--")
+        if audit_service.is_hidden_factory_actor(actor_user, actor_role):
+            actor_user, actor_role = "--", "--"
+    else:
+        details = "User logged out due to {}".format(POWER_INTERRUPTION_REMARKS)
+        actor_user, actor_role = "--", "--"
+    audit_service.log_structured_event(
+        user=actor_user,
+        role=actor_role,
+        action="Power interruption logout",
+        outcome="success",
+        entity_type="session",
+        entity_name="logout",
+        details=details,
+        event_type="compliance",
+        reason=POWER_INTERRUPTION_REMARKS,
+        target_user=un or None,
+        extra={"lastKnownRole": role} if role else None,
+        request_source=request_source,
+        timestamp_ms=audit_time.get("timestamp_ms"),
+        date_time=audit_time.get("date_time"),
+    )
 
 
 def _report_is_approval_deferred(report: dict) -> bool:
@@ -1024,9 +1061,11 @@ def _create_aborted_reports_from_dt_checkpoint(cp: dict, session_username=None) 
         durations_txt = ", ".join(
             str(r.get("duration") or r.get("durationSeconds") or "0") for r in created_reports
         )
+        actor_user = (session_username or "").strip() or "System"
+        actor_role = "System"
         _audit(
-            None,
-            None,
+            actor_user,
+            actor_role,
             "Power interruption",
             "mid-test | beakers [{}] | reports recovered {} | duration [{}] | system auto-approved | remarks: {}".format(
                 baskets_txt,
@@ -1099,9 +1138,10 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
                 enriched,
                 force_power_interruption=True,
             )
+            actor_user = (session_username or "").strip() or "System"
             _audit(
-                None,
-                None,
+                actor_user,
+                "System",
                 "Power interruption",
                 "mid-test | beaker {} | system auto-approved | remarks: {}".format(
                     enriched.get("beaker") or enriched.get("basket") or "?",
@@ -1186,8 +1226,85 @@ def _create_aborted_report_from_validation_checkpoint(session_username=None) -> 
     return 1
 
 
+def _checkpoint_is_mid_test(cp) -> bool:
+    """True when an in-progress DT/classic checkpoint should recover on boot."""
+    if not isinstance(cp, dict) or not cp:
+        return False
+    rtype = str(cp.get("type") or "").strip().lower()
+    if rtype == "dt_checkpoint" or isinstance(cp.get("baskets"), dict):
+        baskets = cp.get("baskets") if isinstance(cp.get("baskets"), dict) else {}
+        for run in baskets.values():
+            if isinstance(run, dict) and str(run.get("state") or "").strip().upper() == "RUNNING":
+                return True
+        reports = cp.get("reports") if isinstance(cp.get("reports"), list) else []
+        for rep in reports:
+            if not isinstance(rep, dict):
+                continue
+            st = str(rep.get("status") or rep.get("_checkpointPhase") or "").strip().lower()
+            if st in ("running", "started", "test started"):
+                return True
+        return False
+    if rtype not in ("test", "validation", "calibration"):
+        return False
+    phase = str(cp.get("_checkpointPhase") or "").strip().lower()
+    if phase in ("running", "awaiting-approval"):
+        return True
+    if cp.get("_pendingReportId") is not None:
+        return True
+    return False
+
+
+def _checkpoint_operator_user(cp) -> dict:
+    """Best-effort operator identity from a mid-test checkpoint."""
+    if not isinstance(cp, dict):
+        return {}
+    td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
+    baskets = cp.get("baskets") if isinstance(cp.get("baskets"), dict) else {}
+    run0 = None
+    for run in baskets.values():
+        if isinstance(run, dict) and str(run.get("state") or "").strip().upper() == "RUNNING":
+            run0 = run
+            break
+    if run0 is None:
+        for run in baskets.values():
+            if isinstance(run, dict):
+                run0 = run
+                break
+    src = run0 or cp
+    username = (
+        src.get("operatedByUsername")
+        or src.get("operatorUsername")
+        or td.get("operatedByUsername")
+        or td.get("operatorUsername")
+        or cp.get("operatedByUsername")
+        or cp.get("operatorUsername")
+        or ""
+    )
+    name = (
+        src.get("operatedBy")
+        or src.get("operatorName")
+        or td.get("operatedBy")
+        or td.get("operatorName")
+        or username
+    )
+    role = (
+        src.get("operatedByRole")
+        or src.get("operatorRole")
+        or td.get("operatedByRole")
+        or cp.get("operatedByRole")
+        or cp.get("role")
+        or ""
+    )
+    out = {
+        "username": str(username or "").strip(),
+        "name": str(name or "").strip(),
+        "role": str(role or "").strip(),
+    }
+    return out if out.get("username") or out.get("name") else {}
+
+
 def _startup_session_power_audit():
-    """If the last run ended without a clean stop while a session was active, log one power-interruption row."""
+    """If the last run ended without a clean stop while a session was active, log power interruption and save report."""
     try:
         # Always repair stuck pending+aborted drafts (even after a clean service restart).
         try:
@@ -1200,57 +1317,72 @@ def _startup_session_power_audit():
             app.logger.exception("Normalize power-interruption auto-approvals failed")
         had_clean_shutdown = data_service.consume_app_clean_stop_flag()
         pending = data_service.read_session_power_audit_pending()
-        # Pending-approval finals first (completed reports waiting to be signed).
-        # Mid-run checkpoints second so we do not recreate a second report for a
-        # basket that already saved a pending report before the cut.
-        if pending and not had_clean_shutdown:
-            un = (pending.get("username") or "").strip()
+        checkpoint = data_service.get_test_run_data()
+        mid_test = _checkpoint_is_mid_test(checkpoint)
+
+        # Mid-test checkpoint always means unclean for report recovery, even if
+        # SIGTERM/logout left a clean-stop flag (TimeoutStopSec / service restart).
+        if had_clean_shutdown and mid_test:
+            had_clean_shutdown = False
+            app.logger.warning(
+                "Ignoring stale clean-stop flag; mid-test checkpoint present "
+                "— treating as unclean shutdown"
+            )
+
+        should_recover = mid_test or (pending and not had_clean_shutdown)
+        if should_recover:
+            cp_op = _checkpoint_operator_user(checkpoint) if mid_test else {}
+            logout_user = None
+            # Prefer mid-test operator from checkpoint over a later re-login pending.
+            if cp_op and (cp_op.get("username") or cp_op.get("name")):
+                logout_user = cp_op
+            elif pending and (pending.get("username") or pending.get("name")):
+                logout_user = pending
+            else:
+                logout_user = data_service.get_current_user()
+            un = ""
+            role = ""
+            if isinstance(logout_user, dict):
+                un = (logout_user.get("username") or logout_user.get("name") or "").strip()
+                role = (logout_user.get("role") or "").strip()
+            # Role often lives only on session pending; merge when checkpoint lacks it.
+            if un and not role and isinstance(pending, dict):
+                pun = (pending.get("username") or pending.get("name") or "").strip()
+                if pun and pun.lower() == un.lower():
+                    role = (pending.get("role") or "").strip()
+
             try:
-                _abort_pending_reports_after_power_loss(None)
+                _abort_pending_reports_after_power_loss(un or None)
             except Exception:
                 app.logger.exception("Abort pending reports after power loss failed")
-            if not pending.get("powerAuditLogged"):
-                role = (pending.get("role") or "").strip()
-                audit_time = _audit_time_fields()
-                if audit_service.is_hidden_factory_actor(un, role):
-                    # Factory privileged sessions must never appear in audit trails.
-                    pi_details = None
-                elif un:
-                    pi_details = "Unclean shutdown while {} was logged in".format(un)
-                else:
-                    pi_details = "Unclean shutdown during active session"
-                if pi_details is not None:
-                    audit_service.log_structured_event(
-                        user="--",
-                        role="--",
-                        action="Power interruption logout",
-                        outcome="success",
-                        entity_type="session",
-                        entity_name="power",
-                        details=pi_details,
-                        event_type="compliance",
-                        target_user=un,
-                        extra={"lastKnownRole": role} if role else None,
-                        request_source="system/startup",
-                        timestamp_ms=audit_time.get("timestamp_ms"),
-                        date_time=audit_time.get("date_time"),
+            try:
+                created = _create_aborted_report_from_power_loss_checkpoint(un or None)
+                if created:
+                    app.logger.info("Power-loss checkpoint recovered into %s report(s)", created)
+                elif mid_test:
+                    app.logger.warning(
+                        "Power-loss report not created (checkpoint mid-test keys=%s)",
+                        list(checkpoint.keys())[:12] if isinstance(checkpoint, dict) else None,
                     )
-                pending = dict(pending)
-                pending["powerAuditLogged"] = True
-                data_service.write_session_power_audit_pending(pending)
+            except Exception:
+                app.logger.exception("Recover mid-run checkpoint after restart failed")
+
+            already_logged = bool(isinstance(pending, dict) and pending.get("powerAuditLogged"))
+            if logout_user and not already_logged:
+                try:
+                    _audit_power_interruption_logout({"username": un, "role": role, "name": un})
+                except Exception:
+                    app.logger.exception("Power interruption logout audit failed")
+                if pending:
+                    pending = dict(pending)
+                    pending["powerAuditLogged"] = True
+                    data_service.write_session_power_audit_pending(pending)
         elif pending and had_clean_shutdown and pending.get("powerAuditLogged"):
             pending = dict(pending)
             pending.pop("powerAuditLogged", None)
             data_service.write_session_power_audit_pending(pending)
-        # Mid-run DT/validation checkpoints → aborted reports (even after orderly
-        # service restart), otherwise the interrupted test disappears.
-        try:
-            _create_aborted_report_from_power_loss_checkpoint(None)
-        except Exception:
-            app.logger.exception("Recover mid-run checkpoint after restart failed")
-        # Clean stop (service restart / orderly shutdown): leave pending reports alone.
-        # They stay awaiting approval so a verifier can still sign after reboot.
-        # Only unclean power loss (branch above) converts pending -> aborted.
+        # Clean stop (service restart / orderly shutdown): leave pending reports alone
+        # unless a mid-test checkpoint forced recovery above.
         cur = data_service.get_current_user()
         if cur:
             if not pending:
@@ -2010,6 +2142,51 @@ def _payload_has_protected_feature_overrides(member_data):
     return False
 
 
+def _stamp_recipe_creator(processed):
+    """Immutable creator stamp for SoD (do not overwrite once set)."""
+    if _norm_username(processed.get("createdByUsername")):
+        return
+    cur = data_service.get_current_user() or {}
+    display_name = (request.headers.get("X-User-Name") or "").strip() or (
+        request.headers.get("X-User-Username") or ""
+    ).strip() or (cur.get("name") or "").strip() or (cur.get("username") or "").strip() or ""
+    username_raw = (
+        (request.headers.get("X-User-Username") or "").strip()
+        or (cur.get("username") or "").strip()
+        or (cur.get("name") or "").strip()
+        or display_name
+    )
+    username_key = _norm_username(username_raw)
+    if not username_key:
+        return
+    processed["createdByUsername"] = username_key
+    processed["createdBy"] = display_name or username_key
+
+
+def _recipe_verifier_is_current_operator(verified):
+    """True when verifier is the currently logged-in session user (legacy SoD fallback)."""
+    cur = data_service.get_current_user() or {}
+    operator_username = _norm_username(cur.get("username") or cur.get("name"))
+    verifier_username = _norm_username((verified or {}).get("username"))
+    return bool(operator_username and verifier_username and operator_username == verifier_username)
+
+
+def _recipe_verifier_is_creator(processed, verified):
+    """True when verifier matches the stamped recipe creator."""
+    creator = _norm_username((processed or {}).get("createdByUsername"))
+    verifier_username = _norm_username((verified or {}).get("username"))
+    return bool(creator and verifier_username and creator == verifier_username)
+
+
+def _recipe_self_approval_blocked(processed, verified):
+    """Creator stamp SoD; legacy unstamped recipes fall back to session≠verifier."""
+    if _recipe_verifier_is_creator(processed, verified):
+        return True
+    if not _norm_username((processed or {}).get("createdByUsername")):
+        return _recipe_verifier_is_current_operator(verified)
+    return False
+
+
 def _apply_recipe_approval_for_session_creator(processed):
     """Factory saves: approve immediately (no QA/Admin verification). Others: pending."""
     if _effective_request_role() != "factory":
@@ -2021,6 +2198,7 @@ def _apply_recipe_approval_for_session_creator(processed):
             "recipeApprovedByUsername",
         ):
             processed.pop(k, None)
+        _stamp_recipe_creator(processed)
         return
     cur = data_service.get_current_user() or {}
     display_name = (request.headers.get("X-User-Name") or "").strip() or (
@@ -2039,6 +2217,7 @@ def _apply_recipe_approval_for_session_creator(processed):
     processed["recipeApprovedBy"] = by_line
     processed["recipeApprovedByUsername"] = username_key
     processed["recipeApprovalRemarks"] = ""
+    _stamp_recipe_creator(processed)
 
 
 def _apply_recipe_approval_verify_token(processed, remarks=""):
@@ -2054,6 +2233,14 @@ def _apply_recipe_approval_verify_token(processed, remarks=""):
     verified, verify_err = _consume_approval_verify_token("recipe")
     if verify_err:
         return verify_err, False
+    if _recipe_self_approval_blocked(processed, verified):
+        _audit_self_approval_rejected(
+            "recipe",
+            verified,
+            entity_type="recipe",
+            entity_name=(processed.get("productName") or processed.get("name") or ""),
+        )
+        return "The recipe creator cannot approve their own recipe.", False
     verified_name = (verified.get("name") or verified.get("username") or "—").strip()
     verified_role = (verified.get("role") or "").strip()
     verified_username = _norm_username(verified.get("username"))
@@ -2580,6 +2767,15 @@ def approve_recipe(recipe_id):
         if not recipe:
             return jsonify({"ok": False, "error": "Recipe not found"}), 404
         verified_username = _norm_username(verified.get("username"))
+        if _recipe_self_approval_blocked(recipe, verified):
+            _audit_self_approval_rejected(
+                "recipe",
+                verified,
+                entity_type="recipe",
+                entity_id=recipe_id,
+                entity_name=(recipe.get("productName") or recipe.get("name") or ""),
+            )
+            return jsonify({"ok": False, "error": "The recipe creator cannot approve their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st == "approved":
             existing_approver = _norm_username(recipe.get("recipeApprovedByUsername"))
@@ -3315,7 +3511,11 @@ def delete_member(member_id):
                     "error": deleted.get("error") or "Failed to delete fingerprint template from sensor",
                     "templateId": int(template_id)
                 }), 400
+        # Always clear member biometric linkage on disable (even if template was already gone).
+        try:
             data_service.clear_member_biometric(member_id)
+        except ValueError:
+            pass
         member = data_service.disable_member(member_id)
         _audit_event(
             action="User disable",
@@ -3374,6 +3574,59 @@ def unlock_member_route(member_id):
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         app.logger.exception("Error unlocking member")
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
+def reset_member_password_route(member_id):
+    """Admin unlock/enable follow-up: set a temporary password; user must change it on next login."""
+    try:
+        gate = _require_any_session_internal(
+            ["user-unlock", "user-manage", "user-enable"],
+            "Forbidden. Password reset requires unlock, enable, or profile management permission.",
+        )
+        if gate:
+            return gate
+        before_member = data_service.get_member(member_id)
+        if not before_member:
+            return jsonify({"error": "Member not found"}), 404
+        payload = request.get_json(force=True, silent=True) or {}
+        new_pwd = str(payload.get("password") or payload.get("newPassword") or "").strip()
+        confirm = str(payload.get("confirmPassword") or "").strip()
+        if not new_pwd:
+            return jsonify({"error": "New password is required."}), 400
+        if confirm and confirm != new_pwd:
+            return jsonify({"error": "Password and Confirm Password do not match."}), 400
+        pwd_err = _password_strength_error(new_pwd)
+        if pwd_err:
+            return jsonify({"error": pwd_err}), 400
+        updated = data_service.apply_admin_temporary_password(member_id, new_pwd)
+        uname = updated.get("username") or updated.get("name") or ""
+        cur = data_service.get_current_user() or {}
+        actor_name = (cur.get("username") or cur.get("name") or "").strip() or "--"
+        detail = "Temporary password set for {} by {} (user must change on next login)".format(uname, actor_name)
+        try:
+            _audit_event(
+                action="Password reset",
+                outcome="success",
+                entity_type="member",
+                entity_id=member_id,
+                entity_name=uname,
+                details=detail,
+                target_user=uname,
+                before=data_service.sanitize_member_for_client(before_member) if before_member else None,
+                after=data_service.sanitize_member_for_client(updated) or updated,
+            )
+        except Exception:
+            app.logger.exception("audit temp password reset failed")
+        safe = data_service.sanitize_member_for_client(updated) or dict(updated)
+        if isinstance(safe, dict):
+            safe.pop("password", None)
+        return jsonify({"success": True, "member": safe, "mustChangePassword": True}), 200
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error resetting member password")
         return jsonify({"error": str(e)}), 500
 
 
@@ -3754,12 +4007,12 @@ def login():
                     outcome="denied",
                     entity_type="session",
                     entity_name="password",
-                    details="Account disabled | User ID entered: {}".format(username or "--"),
+                    details="{} tried to log in. Account is disabled.".format(username or "--"),
                     target_user=username,
                     actor_user=attempt["user"],
                     actor_role=attempt["role"],
                 )
-                return jsonify({"error": "Account disabled by admin."}), 403
+                return jsonify({"error": "Account is disabled."}), 403
 
         # Try authenticate
         user = data_service.authenticate_user(username, password)
@@ -4024,8 +4277,17 @@ def _member_for_scanned_finger(search_template_id):
     finger can win that score and is not stored on the account, which produced
     "Fingerprint is not linked to any member account" even after a successful enroll.
     If that slot is unlinked, compare the same scan to each profile's template.
+
+    Disabled profiles are treated as unlinked so biometric login shows
+    "not found" (password login then reports that the account is disabled).
     """
-    member = data_service.get_member_by_fingerprint_template(search_template_id)
+    def _active_member(m):
+        if not m:
+            return None
+        st = str(m.get("status") or "active").strip().lower()
+        return m if st != "disabled" else None
+
+    member = _active_member(data_service.get_member_by_fingerprint_template(search_template_id))
     if member:
         return member, search_template_id
     scanned = None
@@ -4034,6 +4296,8 @@ def _member_for_scanned_finger(search_template_id):
     except (TypeError, ValueError):
         scanned = None
     for member in data_service.list_members() or []:
+        if not _active_member(member):
+            continue
         raw = member.get("fingerprintTemplateId")
         try:
             tid = int(raw)
@@ -4082,18 +4346,20 @@ def login_biometric():
             )
             return jsonify({"error": "Account locked. Contact admin."}), 403
         if status == "disabled":
+            # Should be unreachable after template clear + active-only finger map;
+            # still answer like an unlinked finger so UI does not say "admin".
             _audit_event(
                 action="Biometric login",
                 outcome="denied",
                 entity_type="session",
                 entity_name="biometric",
-                details="Account disabled | User ID: {}".format(username or "--"),
+                details="{} tried to log in. Account is disabled.".format(username or "--"),
                 target_user=username,
                 actor_user=attempt["user"],
                 actor_role=attempt["role"],
                 extra={"templateId": template_id},
             )
-            return jsonify({"error": "Account disabled by admin."}), 403
+            return jsonify({"error": "Fingerprint is not linked to any member account"}), 404
 
         if not bool(member.get("biometricEnabled", True)):
             _audit_event(
@@ -6376,7 +6642,7 @@ def print_a4():
                     print_service.save_report_text_files(report_data, int(report_id), REPORTS_DIR)
                 except Exception:
                     pass
-                result = print_service.print_a4_report(report_data)
+                result = print_service.print_a4_report(report_data, printed_by=_print_operator_identity())
                 if result.get("success"):
                     _audit(None, None, "Print A4", "Report id {}".format(report_id))
                 return jsonify(result), 200 if result.get("success") else 500
@@ -6392,7 +6658,7 @@ def print_a4():
             except Exception:
                 pass
         report_data = report_service.enrich_report_context(dict(report_data))
-        result = print_service.print_a4_report(report_data)
+        result = print_service.print_a4_report(report_data, printed_by=_print_operator_identity())
         rid = report_data.get("id")
         _audit(
             None,
@@ -6447,7 +6713,7 @@ def print_thermal():
                     print_service.save_report_text_files(report_data, int(report_id), REPORTS_DIR)
                 except Exception:
                     pass
-                result = print_service.print_thermal_report(report_data)
+                result = print_service.print_thermal_report(report_data, printed_by=_print_operator_identity())
                 if result.get("success"):
                     _audit(None, None, "Print thermal", "Report id {}".format(report_id))
                 return jsonify(result), 200 if result.get("success") else 500
@@ -6463,7 +6729,7 @@ def print_thermal():
             except Exception:
                 pass
         report_data = report_service.enrich_report_context(dict(report_data))
-        result = print_service.print_thermal_report(report_data)
+        result = print_service.print_thermal_report(report_data, printed_by=_print_operator_identity())
         rid = report_data.get("id")
         _audit(
             None,
@@ -6624,6 +6890,20 @@ def dt_preheat():
         ok=ok,
         error=(result.get("error") if not ok else None),
     )
+    # Settings/heater setpoint change before motors start: re-arm formal PREHEAT
+    # sessions so home Start returns to Preheating until the new bath TR.
+    if ok and temp > 0:
+        try:
+            before_t = before.get("t")
+            try:
+                before_f = float(before_t) if before_t is not None else 0.0
+            except (TypeError, ValueError):
+                before_f = 0.0
+            if abs(before_f - float(temp)) > 0.05 or before_f <= 0:
+                rearm = dt_test_service.rearm_preheat_for_setpoint_change(temp)
+                result["rearm"] = rearm
+        except Exception:
+            app.logger.exception("rearm_preheat_for_setpoint_change failed after heater preheat")
     return jsonify(result), (_bath_conflict_status(result) if not ok else 200)
 
 

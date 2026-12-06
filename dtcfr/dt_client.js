@@ -39,6 +39,10 @@
     latestTemps: {},
     /** Report IDs waiting to open while the other basket is still in a test. */
     pendingReportQueue: [],
+    /** reportId -> basket for saved-report ack when opening from the queue. */
+    pendingReportBasketById: {},
+    /** Single-flight lock: true while a gated approval open is in progress / on screen. */
+    pendingReportOpenInFlight: false,
   };
 
   // Declared early so nav-lock helpers can close over them (assigned in validation section).
@@ -572,7 +576,7 @@
     var banner = document.getElementById('dt-ready-banner');
     if (banner) {
       banner.style.display = '';
-      banner.textContent = 'Basket ' + basket + ' at setpoint — press Start';
+      banner.textContent = 'Bath temperature reached — press Start';
       banner.setAttribute('data-basket', String(basket));
     }
     var btn = document.getElementById('dt-confirm-btn');
@@ -580,7 +584,7 @@
       btn.disabled = false;
       btn.textContent = 'Confirm Start';
     }
-    toast('Basket ' + basket + ' ready (TR) — press Start', 'success');
+    toast('Bath temperature reached — press Start', 'success');
   }
 
   // -------------------- Dashboard --------------------
@@ -634,6 +638,8 @@
     DT.calSessionActive = false;
     DT.selectedBasket = 1;
     DT.pendingReportQueue = [];
+    DT.pendingReportBasketById = {};
+    DT.pendingReportOpenInFlight = false;
     try { clearValAwaitingSave(); } catch (e0) {}
     try { clearValSession(); } catch (e0b) {}
     try { window.pendingRecipeToLoad = null; } catch (e) {}
@@ -1609,8 +1615,8 @@
     DT._confirmPending = DT._confirmPending || {};
     DT._confirmPending[basket] = true;
     var params = (DT._runParams && DT._runParams[basket]) || {};
-    var msg = 'Basket ' + basket + ' has reached the set temperature (' +
-      Number(params.setTemperature || DT.setTemp[basket] || 37).toFixed(1) +
+    var msg = 'Bath temperature has been reached (' +
+      Number(params.setTemperature || DT.setTemp[basket] || DT.bathTemp || 37).toFixed(1) +
       '°C). Do you want to start the test?';
     var finish = function (ok) {
       DT._confirmPending[basket] = false;
@@ -1722,17 +1728,30 @@
     return false;
   }
 
-  function enqueuePendingReport(reportId) {
+  function enqueuePendingReport(reportId, basket) {
     if (reportId == null) return;
     DT.pendingReportQueue = DT.pendingReportQueue || [];
     var id = reportId;
     for (var i = 0; i < DT.pendingReportQueue.length; i++) {
-      if (String(DT.pendingReportQueue[i]) === String(id)) return;
+      if (String(DT.pendingReportQueue[i]) === String(id)) {
+        if (basket === 1 || basket === 2) {
+          DT.pendingReportBasketById = DT.pendingReportBasketById || {};
+          DT.pendingReportBasketById[String(id)] = basket;
+        }
+        return;
+      }
     }
     DT.pendingReportQueue.push(id);
+    if (basket === 1 || basket === 2) {
+      DT.pendingReportBasketById = DT.pendingReportBasketById || {};
+      DT.pendingReportBasketById[String(id)] = basket;
+    }
   }
 
-  /** Open the next queued pending report for approval. Returns true if one was opened. */
+  /**
+   * Open the next queued pending report for approval (FIFO).
+   * On success leaves pendingReportOpenInFlight true until Approve / Approve later clears it.
+   */
   window.dtOpenNextPendingReport = function () {
     DT.pendingReportQueue = DT.pendingReportQueue || [];
     while (DT.pendingReportQueue.length) {
@@ -1741,15 +1760,27 @@
       if (typeof openReportPreview === 'function') {
         try {
           openReportPreview(rid, { setGate: true });
+          var b = DT.pendingReportBasketById && DT.pendingReportBasketById[String(rid)];
+          if (b === 1 || b === 2) {
+            api('/api/data/dt/runs/' + b + '/saved-report/ack', { method: 'POST', body: {} }).catch(function () {});
+            try { delete DT.pendingReportBasketById[String(rid)]; } catch (eDel) {}
+          }
+          DT.pendingReportOpenInFlight = true;
           return true;
         } catch (e) {}
       }
     }
+    DT.pendingReportOpenInFlight = false;
     return false;
   };
 
   window.dtHasPendingReports = function () {
     return !!(DT.pendingReportQueue && DT.pendingReportQueue.length);
+  };
+
+  /** Clear single-flight lock so Approve / Approve later can open the next queued report. */
+  window.dtClearPendingReportOpenLock = function () {
+    DT.pendingReportOpenInFlight = false;
   };
 
   /** Enqueue other pending test reports from the server (exclude currently open id). */
@@ -1774,25 +1805,67 @@
       .catch(function () { return false; });
   };
 
+  /**
+   * After a basket finishes: enqueue its report, then open at most one gated preview
+   * via the shared FIFO opener. Never open "this" id directly — that races when both
+   * baskets finish in the same poll window and drops the sibling from the queue.
+   */
   function openPendingTestReport(res, opts) {
     opts = opts || {};
     var basket = basketFromResponse(res, opts.basket);
     var siblingActive = siblingBasketStillActive(basket);
     var viewingPending = isViewingPendingApproval();
     var aborted = !!opts.aborted;
-
     var rid = reportIdFromResponse(res);
 
-    // Always queue so the second beaker is not lost when the first approval is already open.
-    // Human abort and completed runs both open the Pass/Fail approval gate.
-    if (rid != null) {
-      enqueuePendingReport(rid);
+    // One-shot re-fetch when terminal finish arrives before savedReport is attached.
+    if (rid == null && !opts._retriedMissingId && (basket === 1 || basket === 2)) {
+      api('/api/data/dt/runs/' + basket)
+        .then(function (res2) {
+          openPendingTestReport(res2 || {}, {
+            aborted: aborted,
+            basket: basket,
+            _retriedMissingId: true,
+          });
+        })
+        .catch(function () {
+          openPendingTestReport(res || {}, {
+            aborted: aborted,
+            basket: basket,
+            _retriedMissingId: true,
+          });
+        });
+      return;
     }
 
-    if (rid == null) {
-      if (!siblingActive && !viewingPending && DT.pendingReportQueue && DT.pendingReportQueue.length) {
-        if (window.dtOpenNextPendingReport()) return;
+    // Always queue so the second beaker is not lost when the first approval is already open.
+    if (rid != null) {
+      enqueuePendingReport(rid, basket);
+    }
+
+    if (siblingActive) {
+      if (rid != null) {
+        toast(
+          'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
+            ' — report opens when the other running test finishes',
+          'info'
+        );
       }
+      return;
+    }
+
+    if (viewingPending || DT.pendingReportOpenInFlight) {
+      if (rid != null) {
+        toast(
+          'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
+            ' — report queued for approval after the current one',
+          'info'
+        );
+      }
+      return;
+    }
+
+    if (!(DT.pendingReportQueue && DT.pendingReportQueue.length)) {
       if (!viewingPending) go('home');
       if (typeof loadReports === 'function') {
         try { loadReports(); } catch (e2) {}
@@ -1800,42 +1873,15 @@
       return;
     }
 
-    if (siblingActive) {
-      toast(
-        'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
-          ' — report opens when the other running test finishes',
-        'info'
-      );
-      return;
-    }
-
-    if (viewingPending) {
-      toast(
-        'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
-          ' — report queued for approval after the current one',
-        'info'
-      );
-      return;
-    }
-
-    if (aborted) {
+    if (aborted && rid != null) {
       toast('Basket ' + basket + ' aborted — report pending approval', 'info');
     }
 
-    // Open the report that just finished. Older pending reports stay queued
-    // and open after this one is approved.
-    if (rid != null) {
-      DT.pendingReportQueue = (DT.pendingReportQueue || []).filter(function (id) {
-        return String(id) !== String(rid);
-      });
-      if (typeof openReportPreview === 'function') {
-        openReportPreview(rid, { setGate: true });
-        api('/api/data/dt/runs/' + basket + '/saved-report/ack', { method: 'POST', body: {} }).catch(function () {});
-        return;
-      }
-    }
+    DT.pendingReportOpenInFlight = true;
     if (window.dtOpenNextPendingReport()) return;
-    go('home');
+
+    DT.pendingReportOpenInFlight = false;
+    if (!isViewingPendingApproval()) go('home');
     if (typeof loadReports === 'function') {
       try { loadReports(); } catch (e3) {}
     }
@@ -3192,20 +3238,25 @@
   window.dtToggleHeater = function (basket) {
     // Shared bath — ignore basket arg for heating; lights both sides
     basket = 1;
-    if (DT.running[1] && !DT.heaterManual[1] &&
-        (DT.btnPhase[1] === 'running' || DT.btnPhase[1] === 'ready')) {
+    // Only block while motors are running. Ready/preheating may still change setpoint.
+    if (DT.btnPhase[1] === 'running') {
       toast('Stop the active test on beaker 1 first', 'error');
       return;
     }
-    if (DT.running[2] && !DT.heaterManual[2] &&
-        (DT.btnPhase[2] === 'running' || DT.btnPhase[2] === 'ready')) {
+    if (DT.btnPhase[2] === 'running') {
       toast('Stop the active test on beaker 2 first', 'error');
       return;
     }
 
-    var turningOn = !(DT.bathHeaterOn || DT.heaterOn[1] || DT.heaterOn[2]);
+    var heaterAlreadyOn = !!(DT.bathHeaterOn || DT.heaterOn[1] || DT.heaterOn[2]);
     var input = document.getElementById('set-temp-1');
     var setTempVal = parseFloat(input && input.value) || DT.bathTemp || 37;
+    var prevTemp = Number(DT.bathTemp || DT.setTemp[1] || 37);
+    var setpointChanged = !(heaterAlreadyOn && Math.abs(prevTemp - setTempVal) <= 0.05);
+    // Heater already ON + new setpoint → update PHW / re-enter Preheating (not heater-off).
+    var updateSetpointOnly = heaterAlreadyOn && Math.abs(prevTemp - setTempVal) > 0.05;
+    var turningOn = updateSetpointOnly ? true : !heaterAlreadyOn;
+
     syncBathTemp(setTempVal);
     if (typeof updateDashboardTempButton === 'function') updateDashboardTempButton();
 
@@ -3221,7 +3272,16 @@
         if (turningOn) {
           DT.heaterManual[1] = true;
           DT.heaterManual[2] = true;
+          // Force Start → Preheating whenever setpoint is armed/changed before motors start.
+          [1, 2].forEach(function (b) {
+            if (!DT.configured[b]) return;
+            if (DT.btnPhase[b] === 'running') return;
+            DT.preheatInProgress[b] = true;
+          });
           applySharedBathPreheatUi();
+          toast(updateSetpointOnly || setpointChanged
+            ? ('Bath setpoint ' + Number(setTempVal).toFixed(1) + '°C — preheating')
+            : 'Bath heater ON', 'success');
         } else {
           DT.heaterManual[1] = false;
           DT.heaterManual[2] = false;
@@ -3232,10 +3292,10 @@
               setStartBtnPhase(b, 'idle');
             }
           });
+          toast('Bath heater OFF', 'success');
         }
         updateHeaterIndicators();
         persistInstrumentSettings();
-        toast('Bath heater ' + (turningOn ? 'ON' : 'OFF'), 'success');
       })
       .catch(function (e) {
         if (handleBathError(e)) return;

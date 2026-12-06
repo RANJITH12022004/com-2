@@ -1770,6 +1770,52 @@ def _payload_has_protected_feature_overrides(member_data):
     return False
 
 
+
+def _stamp_recipe_creator(processed):
+    """Immutable creator stamp for SoD (do not overwrite once set)."""
+    if _norm_username(processed.get("createdByUsername")):
+        return
+    cur = data_service.get_current_user() or {}
+    display_name = (request.headers.get("X-User-Name") or "").strip() or (
+        request.headers.get("X-User-Username") or ""
+    ).strip() or (cur.get("name") or "").strip() or (cur.get("username") or "").strip() or ""
+    username_raw = (
+        (request.headers.get("X-User-Username") or "").strip()
+        or (cur.get("username") or "").strip()
+        or (cur.get("name") or "").strip()
+        or display_name
+    )
+    username_key = _norm_username(username_raw)
+    if not username_key:
+        return
+    processed["createdByUsername"] = username_key
+    processed["createdBy"] = display_name or username_key
+
+
+def _recipe_verifier_is_current_operator(verified):
+    """True when verifier is the currently logged-in session user (legacy SoD fallback)."""
+    cur = data_service.get_current_user() or {}
+    operator_username = _norm_username(cur.get("username") or cur.get("name"))
+    verifier_username = _norm_username((verified or {}).get("username"))
+    return bool(operator_username and verifier_username and operator_username == verifier_username)
+
+
+def _recipe_verifier_is_creator(processed, verified):
+    """True when verifier matches the stamped recipe creator."""
+    creator = _norm_username((processed or {}).get("createdByUsername"))
+    verifier_username = _norm_username((verified or {}).get("username"))
+    return bool(creator and verifier_username and creator == verifier_username)
+
+
+def _recipe_self_approval_blocked(processed, verified):
+    """Creator stamp SoD; legacy unstamped recipes fall back to session!=verifier."""
+    if _recipe_verifier_is_creator(processed, verified):
+        return True
+    if not _norm_username((processed or {}).get("createdByUsername")):
+        return _recipe_verifier_is_current_operator(verified)
+    return False
+
+
 def _apply_recipe_approval_for_session_creator(processed):
     """Factory saves: approve immediately (no QA/Admin verification). Others: pending."""
     if _effective_request_role() != "factory":
@@ -1781,6 +1827,7 @@ def _apply_recipe_approval_for_session_creator(processed):
             "recipeApprovedByUsername",
         ):
             processed.pop(k, None)
+        _stamp_recipe_creator(processed)
         return
     cur = data_service.get_current_user() or {}
     display_name = (request.headers.get("X-User-Name") or "").strip() or (
@@ -1799,6 +1846,7 @@ def _apply_recipe_approval_for_session_creator(processed):
     processed["recipeApprovedBy"] = by_line
     processed["recipeApprovedByUsername"] = username_key
     processed["recipeApprovalRemarks"] = ""
+    _stamp_recipe_creator(processed)
 
 
 def _apply_recipe_approval_verify_token(processed, remarks=""):
@@ -1814,6 +1862,14 @@ def _apply_recipe_approval_verify_token(processed, remarks=""):
     verified, verify_err = _consume_approval_verify_token("recipe")
     if verify_err:
         return verify_err, False
+    if _recipe_self_approval_blocked(processed, verified):
+        _audit_self_approval_rejected(
+            "recipe",
+            verified,
+            entity_type="recipe",
+            entity_name=(processed.get("productName") or processed.get("name") or ""),
+        )
+        return "The recipe creator cannot approve their own recipe.", False
     verified_name = (verified.get("name") or verified.get("username") or "—").strip()
     verified_role = (verified.get("role") or "").strip()
     verified_username = _username_display(verified.get("username")) or _norm_username(verified.get("username"))
@@ -2399,6 +2455,15 @@ def approve_recipe(recipe_id):
             return jsonify({"ok": False, "error": "Recipe not found"}), 404
         verified_username = _norm_username(verified.get("username"))
         verified_username_display = _username_display(verified.get("username")) or verified_username
+        if _recipe_self_approval_blocked(recipe, verified):
+            _audit_self_approval_rejected(
+                "recipe",
+                verified,
+                entity_type="recipe",
+                entity_id=recipe_id,
+                entity_name=(recipe.get("productName") or recipe.get("name") or ""),
+            )
+            return jsonify({"ok": False, "error": "The recipe creator cannot approve their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st == "approved":
             existing_approver = _norm_username(recipe.get("recipeApprovedByUsername"))

@@ -1425,10 +1425,6 @@ def _completion_comment(report_data: Dict[str, Any], td: Dict[str, Any]) -> str:
     return _aborted_to_not_completed(remarks) or "--"
 
 
-# Mylan doc trailer (exact production footer after Page No.)
-_MYLAN_REPORT_END_LINE = "----------------******************---------------"
-
-
 def _format_mylan_test_data_a4(
     td: Dict[str, Any], report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH
 ) -> list:
@@ -1671,13 +1667,6 @@ def _format_friability_test_report(
                     f"{printed_time_label}: {ptime}",
                 ]
             )
-        user_block.extend(
-            [
-                "",
-                "Page No. 1 of 1",
-                _MYLAN_REPORT_END_LINE[:width],
-            ]
-        )
         lines.extend(user_block)
         flat: list = []
         for line in lines:
@@ -1753,9 +1742,6 @@ def _format_friability_test_report(
             ]
         )
     _append_two_column_pairs(lines, user_pairs, width)
-    lines.append("")
-    lines.append("Page No. 1 of 1")
-    lines.append(_MYLAN_REPORT_END_LINE)
     return "\n".join(_wrap_lines(lines, width))
 
 

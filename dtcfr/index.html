@@ -9,8 +9,8 @@
     <title>Tablet Disintegration Tester</title>
     <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
     <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
-    <link rel="stylesheet" href="/styles.css?v=20260331profileParity" id="app-main-css"
-        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20260331profileParity'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
+    <link rel="stylesheet" href="/styles.css?v=20261206.sodA4Gutters" id="app-main-css"
+        onerror="(function(l){var n=parseInt(l.getAttribute('data-retry')||'0',10);if(n>=8)return;l.setAttribute('data-retry',String(n+1));setTimeout(function(){l.href='/styles.css?v=20261206.sodA4Gutters'+(n+1)+'&t='+Date.now();},200*(n+1));})(this)">
 </head>
 
 <body>
@@ -570,7 +570,7 @@
                                 <label>User ID</label>
                                 <input type="text" id="expired-reset-username" class="input-field input-readonly" readonly tabindex="-1">
                             </div>
-                            <div class="form-group full-width">
+                            <div class="form-group full-width" id="expired-reset-old-password-wrap">
                                 <label>Current Password</label>
                                 <input type="password" id="expired-reset-old-password" class="input-field"
                                     placeholder="Enter current password"
@@ -1101,7 +1101,7 @@
                                 </svg>
                                 <span>Audit Trails</span>
                             </button>
-                            <button class="reports-filter-btn reports-filter-export" type="button" onclick="exportFilteredReports()">
+                            <button class="reports-filter-btn reports-filter-export" type="button" onclick="goToPage('export')">
                                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                     stroke-width="2">
                                     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -1500,7 +1500,7 @@
                             <p class="section-subtitle">Choose validation or calibration procedure</p>
                         </div>
                         <div class="validation-settings-grid">
-                            <button class="settings-card settings-validate" onclick="selectOperation('validate')">
+                            <button class="settings-card settings-validate" data-rbac-nav="validation-test" onclick="selectOperation('validate')">
                                 <div class="settings-icon">
                                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                         stroke-width="2">
@@ -1511,7 +1511,7 @@
                                 <h3>VALIDATE</h3>
                                 <p>Standard apparatus validation</p>
                             </button>
-                            <button class="settings-card settings-calibrate" onclick="selectOperation('calibrate')">
+                            <button class="settings-card settings-calibrate" data-rbac-nav="calibration-menu" onclick="selectOperation('calibrate')">
                                 <div class="settings-icon">
                                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                         stroke-width="2">
@@ -2629,8 +2629,8 @@
     <script src="/keyboard.js?v=7"></script>
     <script src="/input-focus.js?v=2"></script>
     <script src="/rbac.js?v=12"></script>
-    <script src="/script.js?v=20261205.recipe-uniq-reports"></script>
-    <script src="/dt_client.js?v=48"></script>
+    <script src="/script.js?v=20261206.dualBasketHandoff"></script>
+    <script src="/dt_client.js?v=20261206.dualBasketHandoff"></script>
 </body>
 
 </html>

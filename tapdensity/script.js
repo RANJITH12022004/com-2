@@ -2255,17 +2255,7 @@ function showPasswordExpiredResetScreen(username, oldPassword) {
     if (subEl) subEl.textContent = 'Your password has expired. Set a new password to continue.';
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -2292,17 +2282,7 @@ function showMandatoryPasswordResetScreen(username) {
     }
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -2319,18 +2299,7 @@ function showMandatoryPasswordResetScreen(username) {
 }
 
 function _restoreSidebarAndHeaderAfterExpiredReset() {
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
-    if (sidebar) {
-        var prev = sidebar.getAttribute('data-prev-display');
-        sidebar.style.display = prev != null ? prev : '';
-        sidebar.removeAttribute('data-prev-display');
-    }
-    if (header) {
-        var prevH = header.getAttribute('data-prev-display');
-        header.style.display = prevH != null ? prevH : '';
-        header.removeAttribute('data-prev-display');
-    }
+    // Hardness parity: password-reset keeps sidebar/top bar visible; nothing to restore.
 }
 
 function showAdminUnlockPasswordResetScreen(memberId, username) {

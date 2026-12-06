@@ -9,6 +9,7 @@ Persists checkpoint to storage/test_run.json via data_service so power-loss reco
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from datetime import datetime, timedelta
@@ -41,6 +42,16 @@ STATES = ("IDLE", "PREHEAT", "READY", "AWAIT_CONFIRM", "RUNNING", "STOPPING", "C
 # Power-cut reports are required only after ESP start (RUNNING). Preheat/ready
 # must not leave a mid-test checkpoint that fabricates a zero-duration report.
 ACTIVE_CHECKPOINT_STATES = ("RUNNING",)
+
+
+def _fmt_duration_min(val) -> str:
+    """Truncate duration minutes to 2 decimal places for audit details (never raw float noise)."""
+    try:
+        x = float(val)
+    except (TypeError, ValueError):
+        return "--"
+    x = math.trunc(x * 100) / 100.0
+    return "{:.2f}".format(x)
 
 
 def init(logger=None, audit_fn: Optional[Callable] = None, save_report_fn: Optional[Callable] = None) -> None:
@@ -467,7 +478,7 @@ def start_preheat(
     _audit(
         "Test preheat started",
         f"Beaker {basket} | product {product} | batch {batch} | setpoint {temp}°C | mode {mode}"
-        + (f" | duration {dur} min" if dur else ""),
+        + (f" | duration {_fmt_duration_min(dur)} min" if dur else ""),
         entity_type="test_run",
         entity_id=str(basket),
         extra={
@@ -493,8 +504,36 @@ def on_temp_ready(basket: int) -> Dict[str, Any]:
     run = _set_state(basket, "AWAIT_CONFIRM", readyAt=_now_iso())
     # Also mark READY for clients that look for it
     run["state"] = "AWAIT_CONFIRM"
-    _audit("Test ready", f"Beaker {basket} reached setpoint — awaiting confirm to start", entity_type="test_run", entity_id=str(basket))
+    _audit("Test ready", "Bath temperature reached — awaiting confirm to start", entity_type="test_run", entity_id=str(basket))
     return {"ok": True, "run": run}
+
+
+def rearm_preheat_for_setpoint_change(temp: Optional[float] = None) -> Dict[str, Any]:
+    """Re-enter PREHEAT for any non-running formal session after bath setpoint changes.
+
+    Motors already running are left alone. Ready/await sessions return to PREHEAT so
+    the next bath TR can arm Start again.
+    """
+    rearmed: List[int] = []
+    skipped: List[int] = []
+    try:
+        target = float(temp) if temp is not None and str(temp).strip() != "" else None
+    except (TypeError, ValueError):
+        target = None
+    for basket in (1, 2):
+        current = get_run(basket)
+        state = str(current.get("state") or "")
+        if state == "RUNNING":
+            skipped.append(basket)
+            continue
+        if state not in ("PREHEAT", "READY", "AWAIT_CONFIRM"):
+            continue
+        fields: Dict[str, Any] = {"readyAt": None}
+        if target is not None and 20 <= target <= 55:
+            fields["setTemperature"] = target
+        _set_state(basket, "PREHEAT", **fields)
+        rearmed.append(basket)
+    return {"ok": True, "rearmed": rearmed, "skippedRunning": skipped}
 
 
 def apply_run_setup(
@@ -517,6 +556,7 @@ def apply_run_setup(
         return {"ok": False, "error": f"basket {basket} not awaiting start (state={current.get('state')})"}
 
     fields: Dict[str, Any] = {}
+    setpoint_changed = False
     name = str(product_name or "").strip()
     if name:
         fields["productName"] = name
@@ -543,6 +583,13 @@ def apply_run_setup(
                         "owners": bath.get("owners"),
                         "hardware": bath,
                     }
+                prev = current.get("setTemperature")
+                try:
+                    prev_f = float(prev) if prev is not None else None
+                except (TypeError, ValueError):
+                    prev_f = None
+                if prev_f is None or abs(prev_f - temp) > 0.05:
+                    setpoint_changed = True
                 fields["setTemperature"] = temp
         except (TypeError, ValueError):
             pass
@@ -569,8 +616,14 @@ def apply_run_setup(
         fields["mesh"] = str(mesh).strip() or None
     if not fields:
         return {"ok": False, "error": "no setup fields provided"}
-    run = _set_state(basket, current.get("state") or "AWAIT_CONFIRM", **fields)
-    return {"ok": True, "run": run}
+    # Setpoint change before motors start → return to PREHEAT so next TR re-arms Start.
+    next_state = "PREHEAT" if setpoint_changed else (current.get("state") or "AWAIT_CONFIRM")
+    if setpoint_changed:
+        fields["readyAt"] = None
+        # Shared bath: mirror PREHEAT re-arm on the sibling beaker when applicable.
+        rearm_preheat_for_setpoint_change(fields.get("setTemperature"))
+    run = _set_state(basket, next_state, **fields)
+    return {"ok": True, "run": run, "setpointChanged": setpoint_changed}
 
 
 def confirm_start(basket: int) -> Dict[str, Any]:
@@ -622,7 +675,7 @@ def confirm_start(basket: int) -> Dict[str, Any]:
     if temp is not None:
         detail_parts.append(f"setpoint {temp}°C")
     if mode == "timer" and run.get("setDurationMinutes") is not None:
-        detail_parts.append(f"duration {run.get('setDurationMinutes')} min")
+        detail_parts.append(f"duration {_fmt_duration_min(run.get('setDurationMinutes'))} min")
     _audit(
         "Test started",
         " | ".join(detail_parts),

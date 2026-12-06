@@ -2762,24 +2762,25 @@ body {
     box-sizing: border-box;
 }
 
-/* A4 preview — same monospace layout as USB export / A4 print PDF */
+/* A4 preview — friability G1 centered sheet with side gutters */
 .report-a4-sheet {
-    width: 210mm;
-    max-width: 100%;
-    margin: 0 auto;
-    padding: 3mm 0;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    margin: 24px auto;
+    padding: 14mm 12mm;
     background: #fff;
     color: #000;
     box-sizing: border-box;
     text-align: center;
     flex-shrink: 0;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
 }
 
 .report-a4-pre {
     display: inline-block;
     max-width: 100%;
     margin: 0;
-    padding: 0 10mm;
+    padding: 0;
     text-align: left;
     vertical-align: top;
     white-space: pre;

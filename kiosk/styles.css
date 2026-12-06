@@ -1585,13 +1585,27 @@ select.input-field {
     min-height: 297mm;
     background: white;
     color: black;
-    padding: 12mm 16px;
+    padding: 20mm;
     margin: 8px 0 12px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
     font-family: 'Times New Roman', serif;
     font-size: 12pt;
     line-height: 1.6;
     box-sizing: border-box;
+}
+
+.report-preview-container.report-a4-preview-mode {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 11pt;
+    line-height: 1.35;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    margin: 24px auto;
+    padding: 14mm 12mm;
+    min-height: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .report-preview-container h1 {
@@ -1805,7 +1819,7 @@ select.input-field {
 
 @page {
     size: A4;
-    margin: 15mm;
+    margin: 12mm;
 }
 
 @media print {
@@ -1852,7 +1866,6 @@ select.input-field {
         min-height: auto !important;
         max-height: 267mm !important;
         margin: 0 !important;
-        padding: 12mm !important;
         box-shadow: none !important;
         page-break-inside: avoid;
     }
@@ -6103,6 +6116,8 @@ select.input-field {
 .bio-enroll-step.active .bio-step-num {
     border-color: #38bdf8;
     box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+}
+#biometric-progress-overlay.bio-overlay-ready .bio-enroll-step.active .bio-step-num {
     animation: bioStepPulse 1.2s ease-in-out infinite;
 }
 .bio-step-label {
@@ -6139,13 +6154,22 @@ select.input-field {
     transition: transform 0.5s ease, opacity 0.4s ease;
 }
 .bio-finger-stage.state-place .bio-finger-icon {
+    /* Static until overlay ready — avoids first-open flicker. */
+    opacity: 0.85;
+}
+#biometric-progress-overlay.bio-overlay-ready .bio-finger-stage.state-place .bio-finger-icon {
     animation: bioFingerPlace 1.4s ease-in-out infinite;
 }
 .bio-finger-stage.state-scan .bio-finger-icon {
-    animation: bioFingerScan 0.9s ease-in-out infinite;
     opacity: 0.9;
 }
+#biometric-progress-overlay.bio-overlay-ready .bio-finger-stage.state-scan .bio-finger-icon {
+    animation: bioFingerScan 0.9s ease-in-out infinite;
+}
 .bio-finger-stage.state-remove .bio-finger-icon {
+    opacity: 0.6;
+}
+#biometric-progress-overlay.bio-overlay-ready .bio-finger-stage.state-remove .bio-finger-icon {
     animation: bioFingerRemove 1.2s ease-in-out infinite;
 }
 .bio-finger-stage.state-done .bio-finger-icon {
@@ -6184,6 +6208,8 @@ select.input-field {
     border: 3px solid rgba(255, 255, 255, 0.2);
     border-top-color: #38bdf8;
     margin: 12px auto 16px;
+}
+#biometric-progress-overlay.bio-overlay-ready .biometric-progress-spinner {
     animation: biometricSpin 0.85s linear infinite;
 }
 
@@ -7612,13 +7638,27 @@ select.input-field {
     min-height: 297mm;
     background: white;
     color: black;
-    padding: 12mm 16px;
+    padding: 20mm;
     margin: 8px 0 12px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
     font-family: 'Times New Roman', serif;
     font-size: 12pt;
     line-height: 1.6;
     box-sizing: border-box;
+}
+
+.report-preview-container.report-a4-preview-mode {
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 11pt;
+    line-height: 1.35;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    margin: 24px auto;
+    padding: 14mm 12mm;
+    min-height: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
 }
 
 .report-preview-container h1 {
@@ -10424,7 +10464,7 @@ input[type="number"] {
     max-width: 100%;
     min-height: 0;
     margin: 0;
-    padding: 10px 14px 14px;
+    padding: 20mm;
     box-shadow: none;
     border-radius: 0;
     overflow: auto;
@@ -10478,23 +10518,25 @@ input[type="number"] {
     box-sizing: border-box;
 }
 
+/* Friability G1: centered A4 sheet with empty side gutters on dark page-content */
 #page-report-preview.active .report-preview-container.report-a4-text-mode {
-    flex: 1;
-    width: 100%;
-    max-width: 100%;
-    min-height: 0;
-    margin: 0;
-    padding: 2px 4px 8px;
-    box-shadow: none;
+    flex: 0 0 auto;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    min-height: auto;
+    margin: 24px auto;
+    padding: 14mm 12mm;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
     border-radius: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: visible;
     font-family: 'Courier New', Courier, monospace;
-    line-height: 1.15;
+    font-size: 11pt;
+    line-height: 1.35;
     background: #fff;
     color: #000;
-    container-type: inline-size;
-    container-name: reporta4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     box-sizing: border-box;
 }
 
@@ -10502,50 +10544,50 @@ input[type="number"] {
     flex: 1;
     display: flex;
     flex-direction: column;
+    align-items: center;
     min-height: 0;
-    padding: 0;
+    padding: 0 12px;
     margin: 0;
-    overflow: hidden;
+    overflow: auto;
     width: 100%;
     max-width: 100% !important;
     box-sizing: border-box;
 }
 
 #page-report-preview.active .report-preview-actions {
-    max-width: 100%;
     width: 100%;
-    margin-left: 0;
-    margin-right: 0;
+    max-width: min(100%, 220mm);
+    margin-left: auto;
+    margin-right: auto;
     padding-left: 8px;
     padding-right: 8px;
 }
 
 #page-report-preview.active .report-a4-text-view {
     display: block;
-    width: 100%;
+    width: fit-content;
     max-width: 100%;
     box-sizing: border-box;
 }
 
 #page-report-preview.active .report-a4-text-preview {
     display: block;
-    margin: 0;
+    margin: 0 auto;
     padding: 0;
     white-space: pre;
     word-break: normal;
     overflow-wrap: normal;
     font-family: 'Courier New', Courier, monospace;
-    /* Fallback until JS measures exact fill — 80-col monospace ~ fills content width */
-    font-size: calc(100cqi / 46);
-    line-height: 1.18;
+    font-size: 11pt;
+    line-height: 1.35;
     color: #000;
     background: transparent;
     border: none;
     tab-size: 4;
-    width: 100%;
+    width: fit-content;
     max-width: 100%;
     box-sizing: border-box;
-    overflow-x: hidden;
+    overflow-x: auto;
 }
 
 /* Keep approval panel readable under the A4 text (same white paper) */
@@ -10607,7 +10649,7 @@ input[type="number"] {
     #page-report-preview.active .report-preview-container.report-a4-text-mode {
         box-shadow: none;
         margin: 0;
-        padding: 5mm;
+        padding: 0;
         min-height: auto;
         width: 100%;
         max-width: 100%;

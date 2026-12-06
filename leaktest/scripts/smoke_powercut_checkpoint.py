@@ -326,10 +326,10 @@ def main() -> int:
         res.ok("audit: Power interruption")
     else:
         res.fail(f"missing Power interruption audit; saw {sorted(actions)[:12]}")
-    if "Report auto-approved (power interruption)" in actions or "Report aborted (power loss)" in actions:
-        res.ok("audit: power-loss report auto-approval/abort action")
+    if "Report aborted (power loss)" in actions:
+        res.ok("audit: Report aborted (power loss)")
     else:
-        print("  WARN missing power-loss report audit action")
+        res.fail(f"missing Report aborted (power loss) audit; saw {sorted(actions)[:12]}")
     if "Power interruption logout" in actions:
         res.ok("audit: Power interruption logout")
     else:

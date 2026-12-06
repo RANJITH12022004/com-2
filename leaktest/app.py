@@ -721,7 +721,7 @@ def _apply_power_loss_abort_to_report(report: dict, checkpoint: dict = None) -> 
 
 
 def _audit_power_loss_aborted_report(report: dict) -> None:
-    """Generate PDF and audit rows for a power-loss aborted/FAIL system-approved report."""
+    """Hardness-parity audits for a power-loss aborted/system-approved report."""
     rid = report.get("id")
     if rid is None:
         return
@@ -735,26 +735,59 @@ def _audit_power_loss_aborted_report(report: dict) -> None:
     except (TypeError, ValueError):
         duration_i = None
     dur_txt = _format_duration_hms(duration_i) if duration_i is not None else "--"
+    start_txt = td.get("testStartTime") or report.get("testStartTime") or "--"
+    end_txt = td.get("testEndTime") or report.get("testEndTime") or "--"
     try:
         pdf_ok = _generate_report_pdf_file(int(rid), write_audit=False)
     except Exception:
         pdf_ok = False
         app.logger.exception("Power-loss report PDF failed for id %s", rid)
     pl_detail = (
-        "{} | unclean shutdown | duration: {} | status: aborted | result: FAIL | "
-        "approved by System (power interruption) | remarks: {}"
-    ).format(ctx, dur_txt, POWER_INTERRUPTION_REMARKS)
+        "Power interruption report saved | {} | duration: {} | "
+        "start: {} | end: {} | unclean shutdown | status: aborted | remarks: {} | "
+        "approved by System (power interruption)"
+    ).format(ctx, dur_txt, start_txt, end_txt, POWER_INTERRUPTION_REMARKS)
     if pdf_ok:
         pl_detail = "{} | PDF saved".format(pl_detail)
-    _audit("System", "System", "Report aborted (power loss)", pl_detail)
-    _audit(
-        "System",
-        "System",
-        "Report auto-approved (power interruption)",
-        "{} | approvalPassFail=FAIL".format(ctx),
-    )
+    # Strict hardness action strings only.
+    _audit("--", "--", "Power interruption", pl_detail)
+    _audit("--", "--", "Report aborted (power loss)", pl_detail)
     if pdf_ok:
         _audit_report_pdf_generated(int(rid), report)
+
+
+def _audit_power_interruption_logout(user_info: dict, request_source: str = "system/startup") -> None:
+    """Hardness-parity: user logged out due to power interruption."""
+    user_info = user_info if isinstance(user_info, dict) else {}
+    un = (user_info.get("username") or user_info.get("name") or "").strip()
+    role = (user_info.get("role") or "").strip()
+    audit_time = _audit_time_fields()
+    if audit_service.is_hidden_factory_actor(un, role):
+        return
+    if un:
+        details = "User logged out due to {}: {}".format(POWER_INTERRUPTION_REMARKS, un)
+        actor_user, actor_role = un, (role or "--")
+        if audit_service.is_hidden_factory_actor(actor_user, actor_role):
+            actor_user, actor_role = "--", "--"
+    else:
+        details = "User logged out due to {}".format(POWER_INTERRUPTION_REMARKS)
+        actor_user, actor_role = "--", "--"
+    audit_service.log_structured_event(
+        user=actor_user,
+        role=actor_role,
+        action="Power interruption logout",
+        outcome="success",
+        entity_type="session",
+        entity_name="logout",
+        details=details,
+        event_type="compliance",
+        reason=POWER_INTERRUPTION_REMARKS,
+        target_user=un or None,
+        extra={"lastKnownRole": role} if role else None,
+        request_source=request_source,
+        timestamp_ms=audit_time.get("timestamp_ms"),
+        date_time=audit_time.get("date_time"),
+    )
 
 
 def _checkpoint_is_mid_test(cp) -> bool:
@@ -959,30 +992,11 @@ def _startup_session_power_audit():
                         or ""
                     ).strip()
             if pending and not pending.get("powerAuditLogged"):
-                audit_time = _audit_time_fields()
-                if audit_service.is_hidden_factory_actor(un, role):
-                    # Factory privileged sessions must never appear in audit trails.
-                    pi_details = None
-                elif un:
-                    pi_details = "Unclean shutdown while {} was logged in".format(un)
-                else:
-                    pi_details = "Unclean shutdown during active session"
-                if pi_details is not None:
-                    audit_service.log_structured_event(
-                        user="--",
-                        role="--",
-                        action="Power interruption",
-                        outcome="success",
-                        entity_type="session",
-                        entity_name="power",
-                        details=pi_details,
-                        event_type="compliance",
-                        target_user=un,
-                        extra={"lastKnownRole": role} if role else None,
-                        request_source="system/startup",
-                        timestamp_ms=audit_time.get("timestamp_ms"),
-                        date_time=audit_time.get("date_time"),
-                    )
+                logout_user = {"username": un, "role": role, "name": un}
+                try:
+                    _audit_power_interruption_logout(logout_user)
+                except Exception:
+                    app.logger.exception("Power interruption logout audit failed")
                 if pending:
                     pending = dict(pending)
                     pending["powerAuditLogged"] = True
@@ -1663,6 +1677,27 @@ def _payload_has_protected_feature_overrides(member_data):
     return False
 
 
+def _stamp_recipe_creator(processed):
+    """Immutable creator stamp for SoD (do not overwrite once set)."""
+    if _norm_username(processed.get("createdByUsername")):
+        return
+    cur = data_service.get_current_user() or {}
+    display_name = (request.headers.get("X-User-Name") or "").strip() or (
+        request.headers.get("X-User-Username") or ""
+    ).strip() or (cur.get("name") or "").strip() or (cur.get("username") or "").strip() or ""
+    username_raw = (
+        (request.headers.get("X-User-Username") or "").strip()
+        or (cur.get("username") or "").strip()
+        or (cur.get("name") or "").strip()
+        or display_name
+    )
+    username_key = _norm_username(username_raw)
+    if not username_key:
+        return
+    processed["createdByUsername"] = username_key
+    processed["createdBy"] = display_name or username_key
+
+
 def _apply_recipe_approval_for_session_creator(processed):
     """All creators start pending; approval only via X-Approval-Verify-Token."""
     processed["recipeApprovalStatus"] = "pending"
@@ -1673,6 +1708,7 @@ def _apply_recipe_approval_for_session_creator(processed):
         "recipeApprovedByUsername",
     ):
         processed.pop(k, None)
+    _stamp_recipe_creator(processed)
 
 
 def _recipe_verifier_is_current_operator(verified):
@@ -1681,6 +1717,20 @@ def _recipe_verifier_is_current_operator(verified):
     operator_username = _norm_username(cur.get("username") or cur.get("name"))
     verifier_username = _norm_username((verified or {}).get("username"))
     return bool(operator_username and verifier_username and operator_username == verifier_username)
+
+
+def _recipe_verifier_is_creator(processed, verified):
+    creator = _norm_username((processed or {}).get("createdByUsername"))
+    verifier_username = _norm_username((verified or {}).get("username"))
+    return bool(creator and verifier_username and creator == verifier_username)
+
+
+def _recipe_self_approval_blocked(processed, verified):
+    if _recipe_verifier_is_creator(processed, verified):
+        return True
+    if not _norm_username((processed or {}).get("createdByUsername")):
+        return _recipe_verifier_is_current_operator(verified)
+    return False
 
 
 def _apply_recipe_approval_verify_token(processed, remarks=""):
@@ -1699,14 +1749,14 @@ def _apply_recipe_approval_verify_token(processed, remarks=""):
     verified_name = (verified.get("name") or verified.get("username") or "—").strip()
     verified_role = (verified.get("role") or "").strip()
     verified_username = _norm_username(verified.get("username"))
-    if _recipe_verifier_is_current_operator(verified):
+    if _recipe_self_approval_blocked(processed, verified):
         _audit_self_approval_rejected(
             "recipe",
             verified,
             entity_type="recipe",
             entity_name=(processed.get("productName") or processed.get("name") or ""),
         )
-        return "A second person must approve this recipe action.", False, None
+        return "The recipe creator cannot approve their own recipe.", False, None
     by_line = verified_name
     if verified_role:
         by_line = "{} ({})".format(verified_name, _display_role_label(verified_role))
@@ -1723,9 +1773,10 @@ def _require_recipe_second_person_approval():
     verified, verify_err = _consume_approval_verify_token("recipe")
     if verify_err:
         return None, (jsonify({"error": verify_err}), 401)
+    # Disable/enable still require a second person vs session (no recipe stamp context here).
     if _recipe_verifier_is_current_operator(verified):
         _audit_self_approval_rejected("recipe", verified, entity_type="recipe")
-        return None, (jsonify({"error": "A second person must approve this recipe action."}), 403)
+        return None, (jsonify({"error": "The recipe creator cannot approve their own recipe."}), 403)
     return verified, None
 
 
@@ -2141,7 +2192,7 @@ def approve_recipe(recipe_id):
         if not recipe:
             return jsonify({"ok": False, "error": "Recipe not found"}), 404
         verified_username = _norm_username(verified.get("username"))
-        if _recipe_verifier_is_current_operator(verified):
+        if _recipe_self_approval_blocked(recipe, verified):
             _audit_self_approval_rejected(
                 "recipe",
                 verified,
@@ -2149,7 +2200,7 @@ def approve_recipe(recipe_id):
                 entity_id=recipe_id,
                 entity_name=(recipe.get("productName") or recipe.get("name") or ""),
             )
-            return jsonify({"ok": False, "error": "A second person must approve this recipe action."}), 403
+            return jsonify({"ok": False, "error": "The recipe creator cannot approve their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st == "approved":
             existing_approver = _norm_username(recipe.get("recipeApprovedByUsername"))

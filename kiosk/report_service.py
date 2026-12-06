@@ -1106,7 +1106,7 @@ def build_report_pdf_html(report: Dict[str, Any], *, timestamp_kind: str = "prin
     escaped = html_module.escape(a4_text)
 
     css = (
-        "@page{size:A4 portrait;margin:5mm;}"
+        "@page{size:A4 portrait;margin:10mm;}"
         "html,body{margin:0;padding:0;width:100%;height:100%;color:#000;background:#fff;"
         "font-family:'Courier New',Courier,monospace;font-size:9pt;line-height:1.12;"
         "box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}"

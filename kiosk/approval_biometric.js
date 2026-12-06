@@ -1406,6 +1406,26 @@ function setBiometricOverlayRetryVisible(visible) {
     if (retryBtn) retryBtn.style.display = visible ? '' : 'none';
 }
 
+var _bioOverlayReadyTimer = null;
+var _bioOverlayLastKey = '';
+var _bioOverlayLastAt = 0;
+
+function _markBioOverlayReady(overlay) {
+    if (!overlay) return;
+    if (_bioOverlayReadyTimer) {
+        clearTimeout(_bioOverlayReadyTimer);
+        _bioOverlayReadyTimer = null;
+    }
+    overlay.classList.remove('bio-overlay-ready');
+    // One paint without infinite animations, then enable motion.
+    _bioOverlayReadyTimer = setTimeout(function () {
+        _bioOverlayReadyTimer = null;
+        if (overlay.style.display !== 'none') {
+            overlay.classList.add('bio-overlay-ready');
+        }
+    }, 80);
+}
+
 function showBiometricEnrollUi(opts) {
     opts = opts || {};
     var overlay = document.getElementById('biometric-progress-overlay');
@@ -1417,6 +1437,7 @@ function showBiometricEnrollUi(opts) {
     var fingerStage = document.getElementById('bio-finger-stage');
     var enrollMode = !!opts.enrollMode;
     var verifyMode = !!opts.verifyMode;
+    var wasHidden = !overlay || overlay.style.display === 'none' || overlay.style.display === '';
     if (stepsWrap) stepsWrap.style.display = enrollMode ? 'flex' : 'none';
     if (fingerStage) fingerStage.style.display = (enrollMode || verifyMode) ? 'block' : 'none';
     if (titleEl && opts.title) titleEl.textContent = opts.title;
@@ -1427,10 +1448,21 @@ function showBiometricEnrollUi(opts) {
     if (opts.fingerState) _setBioFingerAnimState(opts.fingerState);
     else if (verifyMode && opts.scanning) _setBioFingerAnimState('scan');
     else if (verifyMode && !opts.scanning) _setBioFingerAnimState('place');
-    if (overlay) overlay.style.display = 'flex';
+    if (overlay) {
+        overlay.style.display = 'flex';
+        if (wasHidden) _markBioOverlayReady(overlay);
+        else if (!overlay.classList.contains('bio-overlay-ready')) _markBioOverlayReady(overlay);
+    }
 }
 
 function showBiometricProgressOverlay(title, message) {
+    var key = String(title || '') + '\n' + String(message || '');
+    var now = Date.now();
+    if (key === _bioOverlayLastKey && (now - _bioOverlayLastAt) < 250) {
+        return;
+    }
+    _bioOverlayLastKey = key;
+    _bioOverlayLastAt = now;
     setBiometricOverlayRetryVisible(false);
     showBiometricEnrollUi({
         title: title,
@@ -1456,7 +1488,16 @@ function showBiometricVerifyFailedOverlay(message, hint) {
 
 function hideBiometricProgressOverlay() {
     var overlay = document.getElementById('biometric-progress-overlay');
-    if (overlay) overlay.style.display = 'none';
+    if (_bioOverlayReadyTimer) {
+        clearTimeout(_bioOverlayReadyTimer);
+        _bioOverlayReadyTimer = null;
+    }
+    _bioOverlayLastKey = '';
+    _bioOverlayLastAt = 0;
+    if (overlay) {
+        overlay.classList.remove('bio-overlay-ready');
+        overlay.style.display = 'none';
+    }
     _setBioFingerAnimState('');
     _biometricEnrollUsername = null;
     _biometricEnrollCancelled = false;

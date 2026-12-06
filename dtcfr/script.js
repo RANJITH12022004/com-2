@@ -1296,6 +1296,9 @@ var _dtPostApprovalHandledIds = {};
 
 /** After approving one dual-basket report, open the next pending approval immediately. */
 function openNextDtPendingReportAfterApproval(approvedId) {
+    if (typeof dtClearPendingReportOpenLock === 'function') {
+        try { dtClearPendingReportOpenLock(); } catch (eLock) {}
+    }
     function tryOpen() {
         if (typeof dtOpenNextPendingReport !== 'function') return false;
         try { return !!dtOpenNextPendingReport(); } catch (e) { return false; }
@@ -1318,24 +1321,14 @@ function openNextDtPendingReportAfterApproval(approvedId) {
         return true;
     }
 
-    // Client queue empty — recover any other pending test reports from the server
-    if (typeof dtSyncPendingReportsFromServer === 'function') {
-        dtSyncPendingReportsFromServer(approvedId).then(function () {
-            if (tryOpen()) {
-                showAppModal('Report approved. Opening the next report for approval.', 'Report');
-                saveApprovedPdf();
-                return;
-            }
-            showAppModal('Report approved.', 'Report');
-            if (approvedId != null && typeof openReportPreview === 'function') {
-                openReportPreview(approvedId, { setGate: true });
-            }
-            saveApprovedPdf();
-        });
-        return true;
+    // Client queue empty — do NOT rehydrate from all Unapproved reports on the server.
+    // Only this session's basket finishes (DT.pendingReportQueue) should auto-chain.
+    showAppModal('Report approved.', 'Report');
+    if (approvedId != null && typeof openReportPreview === 'function') {
+        openReportPreview(approvedId, { setGate: true });
     }
     saveApprovedPdf();
-    return false;
+    return true;
 }
 
 /** True when an aborted report was closed due to power loss (not operator Abort). */
@@ -1555,6 +1548,10 @@ function deferReportApprovalLater() {
         .catch(function () { /* local defer still applied */ });
 
     // Dual-beaker: open the next pending report for approval if one is queued.
+    // Clear single-flight lock so the sibling finish can open (session queue only).
+    if (typeof dtClearPendingReportOpenLock === 'function') {
+        try { dtClearPendingReportOpenLock(); } catch (eLock) {}
+    }
     function tryOpenNext() {
         if (typeof dtOpenNextPendingReport !== 'function') return false;
         try { return !!dtOpenNextPendingReport(); } catch (e) { return false; }
@@ -2265,6 +2262,8 @@ function refreshShellAccessVisibility() {
         var ok = true;
         if (page === 'home') {
             ok = true;
+        } else if (page === 'validate' && typeof canAccessValidationOrCalibration === 'function') {
+            ok = !!u && canAccessValidationOrCalibration(u);
         } else if (page === 'reports' && typeof canOpenReportsShell === 'function') {
             ok = !!u && canOpenReportsShell(u);
         } else if (u && typeof canAccess === 'function') {
@@ -2274,7 +2273,7 @@ function refreshShellAccessVisibility() {
         }
         btn.style.display = ok ? '' : 'none';
     });
-    document.querySelectorAll('.test-card[data-rbac-nav]').forEach(function (el) {
+    document.querySelectorAll('.test-card[data-rbac-nav], .settings-card[data-rbac-nav]').forEach(function (el) {
         var feat = el.getAttribute('data-rbac-nav');
         var ok = u && typeof canAccess === 'function' && feat ? canAccess(u, feat) : false;
         el.style.display = ok ? '' : 'none';
@@ -2697,17 +2696,7 @@ function showPasswordExpiredResetScreen(username, oldPassword) {
     if (subEl) subEl.textContent = 'Your password has expired. Set a new password to continue.';
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -2735,17 +2724,7 @@ function showMandatoryPasswordResetScreen(username) {
     }
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -2851,22 +2830,135 @@ function submitProfilePasswordChange() {
 }
 
 function _restoreSidebarAndHeaderAfterExpiredReset() {
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
-    if (sidebar) {
-        var prev = sidebar.getAttribute('data-prev-display');
-        sidebar.style.display = prev != null ? prev : '';
-        sidebar.removeAttribute('data-prev-display');
+    // Hardness parity: password-reset keeps sidebar/top bar visible; nothing to restore.
+}
+
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
+    window._adminUnlockMemberId = memberId;
+    window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
+    window._mandatoryPasswordResetPending = false;
+    var titleEl = document.getElementById('password-reset-page-title');
+    var subEl = document.getElementById('password-reset-page-subtitle');
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (titleEl) titleEl.textContent = 'Set Temporary Password';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
     }
-    if (header) {
-        var prevH = header.getAttribute('data-prev-display');
-        header.style.display = prevH != null ? prevH : '';
-        header.removeAttribute('data-prev-display');
+    if (oldWrap) oldWrap.style.display = 'none';
+    if (cancelBtn) {
+        cancelBtn.style.display = '';
+        cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
     }
+    if (typeof goToPage === 'function') goToPage('password-expired-reset');
+    setTimeout(function () {
+        var userEl = document.getElementById('expired-reset-username');
+        var oldEl = document.getElementById('expired-reset-old-password');
+        var newEl = document.getElementById('expired-reset-new-password');
+        var confEl = document.getElementById('expired-reset-confirm-password');
+        if (userEl) userEl.value = username || '';
+        if (oldEl) oldEl.value = '';
+        if (newEl) newEl.value = '';
+        if (confEl) confEl.value = '';
+        if (newEl && typeof newEl.focus === 'function') newEl.focus();
+    }, 60);
+}
+
+function cancelAdminUnlockPasswordReset() {
+    var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    if (oldWrap) oldWrap.style.display = '';
+    var cancelBtn = document.getElementById('password-reset-cancel-btn');
+    if (cancelBtn) {
+        cancelBtn.style.display = 'none';
+        cancelBtn.setAttribute('onclick', 'cancelProfilePasswordReset()');
+    }
+    window._passwordResetScreenMode = '';
+    window._adminUnlockMemberId = null;
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
+        apiRequest(API_BASE + '/api/data/members/' + mid, {
+            method: 'PUT',
+            body: { id: mid, status: restoreStatus }
+        }).catch(function () { /* best effort */ }).then(function () {
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        });
+    } else if (typeof loadMembersAndRender === 'function') {
+        loadMembersAndRender();
+    }
+    if (typeof goToPage === 'function') goToPage('manage-members');
+}
+
+function submitAdminUnlockPasswordReset() {
+    var newEl = document.getElementById('expired-reset-new-password');
+    var confEl = document.getElementById('expired-reset-confirm-password');
+    var newPassword = newEl ? String(newEl.value || '') : '';
+    var confirmPassword = confEl ? String(confEl.value || '') : '';
+    var memberId = window._adminUnlockMemberId;
+    var show = (typeof showAppModal === 'function') ? showAppModal : alert;
+    if (!memberId) {
+        show('No unlocked member selected.', 'Set Temporary Password');
+        return;
+    }
+    if (!newPassword || !confirmPassword) {
+        show('Please fill all fields.', 'Set Temporary Password');
+        return;
+    }
+    if (newPassword !== confirmPassword) {
+        show('New Password and Confirm Password do not match.', 'Set Temporary Password');
+        return;
+    }
+    if (typeof getStrongPasswordError === 'function') {
+        var passwordError = getStrongPasswordError(newPassword);
+        if (passwordError) {
+            show(passwordError, 'Set Temporary Password');
+            return;
+        }
+    }
+    var headers = { 'Content-Type': 'application/json' };
+    if (window.currentUser && window.currentUser.role) headers['X-User-Role'] = window.currentUser.role;
+    if (window.currentUser && window.currentUser.name) headers['X-User-Name'] = window.currentUser.name;
+    if (window.currentUser && window.currentUser.username) headers['X-User-Username'] = window.currentUser.username;
+    fetch((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/data/members/' + memberId + '/reset-password', {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify({ password: newPassword, confirmPassword: confirmPassword })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, body: b }; }); })
+      .then(function (res) {
+        if (res.ok) {
+            var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+            if (oldWrap) oldWrap.style.display = '';
+            var cancelBtn = document.getElementById('password-reset-cancel-btn');
+            if (cancelBtn) {
+                cancelBtn.style.display = 'none';
+                cancelBtn.setAttribute('onclick', 'cancelProfilePasswordReset()');
+            }
+            window._passwordResetScreenMode = '';
+            window._adminUnlockMemberId = null;
+            window._adminTempPasswordRestoreStatus = null;
+            window._adminTempPasswordContext = null;
+            show('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            if (typeof goToPage === 'function') goToPage('manage-members');
+        } else {
+            show((res.body && (res.body.error || res.body.message)) || 'Password reset failed.', 'Set Temporary Password');
+        }
+    }).catch(function (err) {
+        show('Password reset failed: ' + (err && err.message ? err.message : 'Network error'), 'Set Temporary Password');
+    });
 }
 
 function submitPasswordResetFromLoginPage() {
-    if (window._passwordResetScreenMode === 'mandatory') {
+    if (window._passwordResetScreenMode === 'admin-unlock') {
+        submitAdminUnlockPasswordReset();
+    } else if (window._passwordResetScreenMode === 'mandatory') {
         submitMandatoryPasswordReset();
     } else if (window._passwordResetScreenMode === 'profile') {
         submitProfilePasswordChange();
@@ -3546,6 +3638,9 @@ function enrollMemberBiometric() {
     var hasCreateDraft = !!(window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft));
     var useDraftEnroll = hasCreateDraft;
     var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
+    var enableDraftEnroll = enableFlow ? (window._pendingEnableMemberDraft || null) : null;
+    var enableIdEnroll = enableDraftEnroll && enableDraftEnroll.memberId != null ? enableDraftEnroll.memberId : null;
+    var enableUserEnroll = enableDraftEnroll ? String(enableDraftEnroll.username || '').trim() : '';
     var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     var ensureMember = Promise.resolve(null);
 
@@ -3642,6 +3737,10 @@ function enrollMemberBiometric() {
             window._biometricEnrollSuccessTitle = null;
             window._biometricEnrollSuccessMessage = null;
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            if (enableIdEnroll != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+                showAdminUnlockPasswordResetScreen(enableIdEnroll, enableUserEnroll, { restoreStatus: 'disabled', context: 'enable' });
+                return;
+            }
             showAppModal(successMsg, successTitle);
             goToPage(returnPage);
         });
@@ -5727,6 +5826,12 @@ function unlockMember(id) {
     }
     showConfirmModal('Unlock this account?', 'Unlock Account').then(function (ok) {
         if (!ok) return;
+        var member = null;
+        var rows = Array.isArray(membersCache) ? membersCache : [];
+        for (var ui = 0; ui < rows.length; ui++) {
+            if (rows[ui] && Number(rows[ui].id) === Number(id)) { member = rows[ui]; break; }
+        }
+        var username = member ? String(member.username || member.name || '').trim() : '';
         var headers = { 'Content-Type': 'application/json' };
         if (window.currentUser && window.currentUser.role) headers['X-User-Role'] = window.currentUser.role;
         fetch((API_BASE || '') + '/api/data/members/' + id + '/unlock', { method: 'POST', headers: headers })
@@ -5734,7 +5839,13 @@ function unlockMember(id) {
             .then(function (res) {
                 if (!res.ok) throw new Error((res.body && res.body.error) ? res.body.error : ('HTTP ' + res.status));
                 loadMembersAndRender();
-                showAppModal('Account unlocked.', 'Unlock');
+                var unlocked = (res.body && res.body.member) ? res.body.member : null;
+                if (unlocked && unlocked.username) username = unlocked.username;
+                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'locked', context: 'unlock' });
+                } else {
+                    showAppModal('Account unlocked. Set a temporary password for this user.', 'Unlock');
+                }
             })
             .catch(function (err) {
                 showAppModal('Failed to unlock: ' + (err && err.message ? err.message : 'Unknown error'), 'Unlock');
@@ -6097,7 +6208,11 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                show('Account enabled.', 'Enable');
+                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
+                } else {
+                    show('Account enabled. Set a temporary password for this user.', 'Enable');
+                }
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
@@ -10956,6 +11071,9 @@ function skipMemberBiometricEnrollment() {
     var isEdit = !!(!((typeof _pendingNewMemberDraft !== 'undefined' && _pendingNewMemberDraft) || window._pendingNewMemberDraft)
         && ((typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft) || window._pendingEditMemberDraft));
     var isEnable = !!(window._pendingEnableMemberDraft);
+    var enableDraftForTemp = isEnable ? (window._pendingEnableMemberDraft || null) : null;
+    var enableIdForTemp = enableDraftForTemp && enableDraftForTemp.memberId != null ? enableDraftForTemp.memberId : null;
+    var enableUserForTemp = enableDraftForTemp ? String(enableDraftForTemp.username || '').trim() : '';
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
     var commit = Promise.resolve(null);
     if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
@@ -10971,6 +11089,10 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        if (isEnable && enableIdForTemp != null && typeof showAdminUnlockPasswordResetScreen === 'function') {
+            showAdminUnlockPasswordResetScreen(enableIdForTemp, enableUserForTemp, { restoreStatus: 'disabled', context: 'enable' });
+            return;
+        }
         var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
         var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
         show(msg, title);

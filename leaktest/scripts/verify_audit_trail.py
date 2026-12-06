@@ -63,7 +63,6 @@ EXPECTED_ACTIONS = [
     "Logout (inactivity timeout)",
     "Power interruption",
     "Power interruption logout",
-    "Report auto-approved (power interruption)",
     "Report aborted (power loss)",
     "Desktop login",
     "Test performed",

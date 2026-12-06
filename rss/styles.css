@@ -3156,16 +3156,16 @@ body {
 
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
-    font-size: 10.5pt;
-    line-height: 1.15;
-    width: min(100%, 820px);
-    max-width: 100%;
-    margin: 16px auto;
-    padding: 12mm 10mm;
+    font-size: 11pt;
+    line-height: 1.35;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    margin: 24px auto;
+    padding: 14mm 12mm;
     min-height: auto;
     display: flex;
     flex-direction: column;
-    align-items: stretch;
+    align-items: center;
 }
 
 .report-preview-container.report-a4-preview-mode #report-approve-panel {
@@ -3183,7 +3183,7 @@ body {
 
 #page-report-preview .report-preview-actions {
     width: 100%;
-    max-width: 100%;
+    max-width: min(100%, 220mm);
 }
 
 #page-report-preview .report-pending-lock-banner {
@@ -7450,16 +7450,16 @@ input[type="number"] {
 
 .report-preview-container.report-a4-preview-mode {
     font-family: 'Courier New', Courier, monospace;
-    font-size: 10.5pt;
-    line-height: 1.15;
-    width: min(100%, 820px);
-    max-width: 100%;
-    margin: 16px auto;
-    padding: 12mm 10mm;
+    font-size: 11pt;
+    line-height: 1.35;
+    width: fit-content;
+    max-width: min(100%, 220mm);
+    margin: 24px auto;
+    padding: 14mm 12mm;
     min-height: auto;
     display: flex;
     flex-direction: column;
-    align-items: stretch;
+    align-items: center;
 }
 
 .report-preview-container.report-a4-preview-mode #report-approve-panel {
@@ -7469,7 +7469,7 @@ input[type="number"] {
 
 #page-report-preview .report-preview-actions {
     width: 100%;
-    max-width: 100%;
+    max-width: min(100%, 220mm);
 }
 
 #page-report-preview .report-pending-lock-banner {

@@ -905,7 +905,12 @@ function saveNewMember() {
     window._pendingNewMemberDraft = payload;
     _clearAddMemberForm();
 
-    if (typeof biometricEnabledSetting !== 'undefined' && biometricEnabledSetting) {
+    // Match enable-flow default: undefined factory flag means biometric is on.
+    var bioOn = (typeof biometricEnabledSetting === 'undefined') ? true : !!biometricEnabledSetting;
+    if (typeof normalizeBiometricEnabled === 'function') {
+        bioOn = normalizeBiometricEnabled(biometricEnabledSetting);
+    }
+    if (bioOn) {
         _populateMemberBiometricSummary({
             name: fullName,
             username: username,

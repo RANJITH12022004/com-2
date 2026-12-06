@@ -1907,11 +1907,20 @@ def _format_report_text(report_data: Dict[str, Any], width: int = A4_TEXT_WIDTH)
     return "\n".join(_wrap_lines(lines, width))
 
 
+def _printed_by_fields(printed_by: Optional[Dict[str, Any]]) -> tuple:
+    """Name and user ID of the person who sent the report to the printer."""
+    printed_by = printed_by or {}
+    name = str(printed_by.get("name") or "").strip() or "--"
+    username = str(printed_by.get("username") or printed_by.get("user") or "").strip() or "--"
+    return name, username
+
+
 def format_for_a4_printer(
     report_data: Dict[str, Any],
     *,
     include_printed_timestamp: bool = True,
     timestamp_kind: str = "printed",
+    printed_by: Optional[Dict[str, Any]] = None,
 ) -> str:
     try:
         from report_service import enrich_report_context
@@ -1922,12 +1931,15 @@ def format_for_a4_printer(
     text = _format_report_text(report_data, width=A4_TEXT_WIDTH).rstrip("\n")
     if not include_printed_timestamp:
         return text
-    footer = "\n".join(_report_timestamp_footer_lines(timestamp_kind))
+    footer = "\n".join(_report_timestamp_footer_lines(timestamp_kind, printed_by=printed_by))
     return text + "\n\n" + footer
 
 
-def _report_timestamp_footer_lines(kind: str = "printed") -> list:
-    """Date/time footer from device RTC. kind: 'printed' | 'exported'."""
+def _report_timestamp_footer_lines(
+    kind: str = "printed",
+    printed_by: Optional[Dict[str, Any]] = None,
+) -> list:
+    """Date/time (+ optional Printed by) footer from device RTC. kind: 'printed' | 'exported'."""
     try:
         import rtc_service
         from report_service import _format_display_date
@@ -1940,12 +1952,17 @@ def _report_timestamp_footer_lines(kind: str = "printed") -> list:
         pdate = now.strftime("%d/%m/%Y")
         ptime = now.strftime("%H:%M:%S")
     label = "Exported" if str(kind or "").strip().lower() == "exported" else "Printed"
-    return ["", f"{label} Date: {pdate}", f"{label} Time: {ptime}"]
+    lines = ["", f"{label} Date: {pdate}", f"{label} Time: {ptime}"]
+    if printed_by is not None:
+        name, username = _printed_by_fields(printed_by)
+        lines.append(f"Printed by: {name}")
+        lines.append(f"User ID: {username}")
+    return lines
 
 
-def _thermal_printed_timestamp_lines() -> list:
-    """Printed date/time from device RTC at format time."""
-    return _report_timestamp_footer_lines("printed")
+def _thermal_printed_timestamp_lines(printed_by: Optional[Dict[str, Any]] = None) -> list:
+    """Printed date/time and printer identity from device RTC at format time."""
+    return _report_timestamp_footer_lines("printed", printed_by=printed_by)
 
 
 def _thermal_trailing_feed() -> str:
@@ -1953,7 +1970,10 @@ def _thermal_trailing_feed() -> str:
 
 
 def format_for_thermal_printer(
-    report_data: Dict[str, Any], *, timestamp_kind: str = "printed"
+    report_data: Dict[str, Any],
+    *,
+    timestamp_kind: str = "printed",
+    printed_by: Optional[Dict[str, Any]] = None,
 ) -> str:
     try:
         from report_service import enrich_report_context
@@ -1962,9 +1982,8 @@ def format_for_thermal_printer(
     except Exception:
         pass
     text = _format_report_text(report_data, width=THERMAL_WIDTH).rstrip("\n")
-    footer = "\n".join(_report_timestamp_footer_lines(timestamp_kind))
+    footer = "\n".join(_report_timestamp_footer_lines(timestamp_kind, printed_by=printed_by))
     return text + "\n\n" + footer + _thermal_trailing_feed()
-
 
 def format_for_export(report_data: Dict[str, Any], *, thermal: bool = False) -> str:
     """A4/thermal text with Exported Date/Time at the end (for USB/file export)."""
@@ -2045,7 +2064,11 @@ def print_report_from_file(txt_path: pathlib.Path, port: str, baud: int, printer
         lock.release()
 
 
-def print_a4_report(report_data: Dict[str, Any], printer_port: Optional[str] = None) -> Dict[str, Any]:
+def print_a4_report(
+    report_data: Dict[str, Any],
+    printer_port: Optional[str] = None,
+    printed_by: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     lock = _print_locks["a4"]
     if not lock.acquire(blocking=False):
         return {"success": False, "error": "A4 printer busy — wait for the current print to finish"}
@@ -2057,7 +2080,10 @@ def print_a4_report(report_data: Dict[str, Any], printer_port: Optional[str] = N
         if not _port_exists(port):
             return {"success": False, "error": f"A4 printer port not found: {port}", "port": port}
         try:
-            text = format_for_a4_printer(report_data).rstrip() + "\r\n\x0c"
+            text = (
+                format_for_a4_printer(report_data, printed_by=printed_by).rstrip()
+                + "\r\n\x0c"
+            )
             ser = _open_a4_serial(port, baud)
             try:
                 ser.reset_output_buffer()
@@ -2074,7 +2100,11 @@ def print_a4_report(report_data: Dict[str, Any], printer_port: Optional[str] = N
         lock.release()
 
 
-def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str] = None) -> Dict[str, Any]:
+def print_thermal_report(
+    report_data: Dict[str, Any],
+    printer_port: Optional[str] = None,
+    printed_by: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     lock = _print_locks["thermal"]
     if not lock.acquire(blocking=False):
         return {"success": False, "error": "Thermal printer busy — wait for the current print to finish"}
@@ -2088,7 +2118,7 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
         except FileNotFoundError as e:
             return {"success": False, "error": f"Thermal printer port not found: {e.filename or port}", "port": port}
         try:
-            text = format_for_thermal_printer(report_data)
+            text = format_for_thermal_printer(report_data, printed_by=printed_by)
             ser = serial.Serial(port=port, baudrate=baud, timeout=2.0)
             try:
                 _send_printer_init(ser)
@@ -2103,7 +2133,6 @@ def print_thermal_report(report_data: Dict[str, Any], printer_port: Optional[str
             return {"success": False, "error": str(e), "port": port}
     finally:
         lock.release()
-
 
 def _recipe_mode_label(recipe: Dict[str, Any]) -> str:
     mode = str(recipe.get("uspMode") or recipe.get("usp") or "").strip().upper()

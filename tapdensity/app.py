@@ -1421,23 +1421,33 @@ def _session_username_key():
 
 def _stamp_recipe_actor(processed, is_create=False):
     un = _session_username_key()
-    if is_create and not processed.get("createdByUsername"):
+    cur = data_service.get_current_user() or {}
+    display = (cur.get("name") or cur.get("username") or un or "").strip()
+    # Immutable creator stamp (also stamp on first pending save if missing).
+    if not _norm_username(processed.get("createdByUsername")) and un:
         processed["createdByUsername"] = un
+        processed["createdBy"] = display or un
     processed["lastEditedByUsername"] = un
 
 
 def _recipe_creator_or_editor_username(recipe):
-    return _norm_username(
-        (recipe or {}).get("lastEditedByUsername")
-        or (recipe or {}).get("createdByUsername")
-    )
+    # Prefer immutable creator for SoD; last editor is not used to block approval.
+    return _norm_username((recipe or {}).get("createdByUsername"))
 
 
 def _recipe_self_approve_blocked(recipe, verified_username):
     if _effective_request_role() == "factory":
         return False
     creator = _recipe_creator_or_editor_username(recipe)
-    return bool(creator) and creator == _norm_username(verified_username)
+    vu = _norm_username(verified_username)
+    if creator and creator == vu:
+        return True
+    # Legacy unstamped: block session user approving as themselves.
+    if not creator:
+        cur = data_service.get_current_user() or {}
+        session_un = _norm_username(cur.get("username") or cur.get("name"))
+        return bool(session_un and vu and session_un == vu)
+    return False
 
 
 def _role_sees_all_reports():
@@ -1634,7 +1644,7 @@ def _apply_recipe_approval_verify_token(processed, remarks=""):
             entity_type="recipe",
             entity_name=(processed.get("productName") or processed.get("name") or ""),
         )
-        return "Creator cannot approve their own recipe.", False
+        return "The recipe creator cannot approve their own recipe.", False
     by_line = verified_name
     if verified_role:
         by_line = "{} ({})".format(verified_name, _display_role_label(verified_role))
@@ -2500,7 +2510,7 @@ def approve_recipe(recipe_id):
                 entity_id=recipe_id,
                 entity_name=(recipe.get("productName") or recipe.get("name") or ""),
             )
-            return jsonify({"ok": False, "error": "Creator cannot approve their own recipe."}), 403
+            return jsonify({"ok": False, "error": "The recipe creator cannot approve their own recipe."}), 403
         st = recipe.get("recipeApprovalStatus")
         if st == "approved":
             existing_approver = _norm_username(recipe.get("recipeApprovedByUsername"))

@@ -3974,7 +3974,7 @@ function _populateAuditFilterDropdowns(userEl, actionEl, fullList) {
         'Calibration aborted - leaks found',
         'holder error', 'Holder check error',
         'Validation performed', 'Report saved', 'Report generated', 'Report approved',
-        'Report aborted', 'Report aborted (power loss)', 'Report auto-approved (power interruption)', 'Report PDF generated',
+        'Report aborted', 'Report aborted (power loss)', 'Power interruption', 'Power interruption logout', 'Report PDF generated',
         'Report preview viewed', 'Print A4', 'Print thermal', 'Reports exported',
         'Audit log viewed', 'Audit trail exported',
         'Recipe created', 'Recipe edited', 'Recipe approved', 'Power interruption',

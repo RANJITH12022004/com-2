@@ -2843,17 +2843,7 @@ function showPasswordExpiredResetScreen(username, oldPassword) {
     if (subEl) subEl.textContent = 'Your password has expired. Set a new password to continue.';
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -2881,17 +2871,7 @@ function showMandatoryPasswordResetScreen(username, oldPassword) {
     }
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
     if (login) login.style.display = 'none';
-    if (sidebar) {
-        sidebar.setAttribute('data-prev-display', sidebar.style.display || '');
-        sidebar.style.display = 'none';
-    }
-    if (header) {
-        header.setAttribute('data-prev-display', header.style.display || '');
-        header.style.display = 'none';
-    }
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
@@ -3092,18 +3072,7 @@ function submitProfilePasswordChange() {
 }
 
 function _restoreSidebarAndHeaderAfterExpiredReset() {
-    var sidebar = document.querySelector('.app-container .sidebar');
-    var header = document.querySelector('.app-container .app-header');
-    if (sidebar) {
-        var prev = sidebar.getAttribute('data-prev-display');
-        sidebar.style.display = prev != null ? prev : '';
-        sidebar.removeAttribute('data-prev-display');
-    }
-    if (header) {
-        var prevH = header.getAttribute('data-prev-display');
-        header.style.display = prevH != null ? prevH : '';
-        header.removeAttribute('data-prev-display');
-    }
+    // Hardness parity: password-reset keeps sidebar/top bar visible; nothing to restore.
 }
 
 function submitPasswordResetFromLoginPage() {
@@ -3968,7 +3937,7 @@ function _populateAuditFilterDropdowns(userEl, actionEl, fullList) {
         'Validation started', 'Validation finished', 'Validation aborted',
         'USP 1 adapter error', 'USP 2 adapter error', 'Adapter check error',
         'Validation performed', 'Report saved', 'Report generated', 'Report approved',
-        'Report aborted', 'Report aborted (power loss)', 'Report PDF generated',
+        'Report aborted', 'Report aborted (power loss)', 'Power interruption', 'Power interruption logout', 'Report PDF generated',
         'Audit log viewed', 'Export completed', 'Audit trail export failed',
         'Recipe created', 'Recipe edited', 'Recipe approved', 'Power interruption',
         'Approval verification', 'Disable Recipe', 'Recipe disabled',
