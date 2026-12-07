@@ -347,11 +347,29 @@ def _has_recoverable_test_run_checkpoint() -> bool:
     phase = str(cp.get("_checkpointPhase") or "").strip().lower()
     if phase in _RECOVERABLE_CHECKPOINT_PHASES:
         return True
-    td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
-    st = str(td.get("status") or "").strip().lower()
-    if st in ("running", "completed") and not cp.get("_pendingReportId"):
+    if cp.get("_pendingReportId") is not None:
         return True
-    return False
+    td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
+    st = str(td.get("status") or cp.get("status") or "").strip().lower()
+    if st in ("running", "completed", "in_progress") and not cp.get("_pendingReportId"):
+        return True
+    if st in ("aborted", "pass", "fail", "failed"):
+        return phase in _RECOVERABLE_CHECKPOINT_PHASES
+    # Start-just-saved checkpoint: product + start stamp, phase may be blank.
+    has_product = bool(
+        cp.get("recipe")
+        or td.get("recipe")
+        or td.get("productName")
+        or cp.get("productName")
+        or cp.get("name")
+    )
+    has_start = bool(
+        cp.get("_checkpointAt")
+        or cp.get("testStartTime")
+        or td.get("testStartTime")
+        or td.get("validationStartTime")
+    )
+    return bool(has_product and has_start)
 
 
 def _parse_report_wall_datetime(value) -> Optional[datetime]:
@@ -828,7 +846,10 @@ def _abort_pending_reports_after_power_loss(session_username=None):
     - Operator already aborted → keep Aborted (not power interruption).
     - Approve-later (approvalDeferred) reports stay pending in Unapproved Reports.
     - Completed test/validation awaiting approval → power interruption.
+    When session_username is set, only that operator's pending reports are finalized
+    (leaktest parity — avoids attributing another user's deferred work).
     """
+    un = _norm_username(session_username)
     aborted = 0
     for report in data_service.list_reports("all", include_pending=True) or []:
         rtype = (report.get("type") or "").strip().lower()
@@ -837,6 +858,8 @@ def _abort_pending_reports_after_power_loss(session_username=None):
         if (report.get("reportApprovalStatus") or "").strip().lower() != "pending":
             continue
         if _report_is_approval_deferred(report):
+            continue
+        if un and _report_operated_by_username(report) != un:
             continue
         report = _persist_unclean_shutdown_aborted_report(report)
         _audit_unclean_shutdown_aborted_report(report)
@@ -850,8 +873,12 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
     Mid-test power cut → power interruption.
     Checkpoint already marked operator-aborted → Aborted (not power interruption).
     """
+    un = _norm_username(session_username)
     cp = data_service.get_test_run_data()
     if not isinstance(cp, dict) or not cp:
+        return 0
+    if not _has_recoverable_test_run_checkpoint():
+        data_service.clear_test_run_data()
         return 0
     # If checkpoint points at a still-pending report, abort it here (do not assume the
     # list-scan path already did — races can leave it pending).
@@ -874,32 +901,64 @@ def _create_aborted_report_from_power_loss_checkpoint(session_username=None):
         data_service.clear_test_run_data()
         return 0
     td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
+    op = _norm_username(
+        cp.get("operatedByUsername")
+        or td.get("operatedByUsername")
+        or td.get("employeeId")
+        or cp.get("employeeId")
+        or cp.get("username")
+        or ""
+    )
+    if op and un and op != un:
+        app.logger.warning(
+            "Power-loss checkpoint operator %s != session %s; still creating report",
+            op,
+            un,
+        )
     report_data = dict(cp)
     # Keep checkpoint timestamps available for duration stamping, then strip meta keys.
     enriched_input = dict(report_data)
     for k in ("_checkpointAt", "_checkpointPhase", "_pendingReportId", "_checkpointSavedAt"):
         report_data.pop(k, None)
+    stamp_un = un or op
+    if stamp_un:
+        report_data.setdefault("operatedByUsername", stamp_un)
+        report_data.setdefault("employeeId", stamp_un)
+        if isinstance(report_data.get("testData"), dict):
+            report_data["testData"] = dict(report_data["testData"])
+            report_data["testData"].setdefault("operatedByUsername", stamp_un)
+            report_data["testData"].setdefault("employeeId", stamp_un)
     recipe = report_data.get("recipe") or (td.get("recipe") if isinstance(td, dict) else None)
-    enriched = report_service.generate_report(
-        report_data,
-        recipe=recipe,
-        factory_settings=report_data.get("factorySettings"),
-    )
-    # Preserve checkpoint timing meta for duration resolution during finalize.
-    for k in ("_checkpointAt", "_checkpointSavedAt"):
-        if enriched_input.get(k) and not enriched.get(k):
-            enriched[k] = enriched_input.get(k)
-    enriched = _stamp_report_operator(enriched)
-    # Mid-test cut (still running / completed checkpoint) → power interruption.
-    # Operator-abort checkpoint (status already aborted) → keep Aborted.
-    force_power = _report_abort_cause(enriched) != ABORT_CAUSE_OPERATOR
-    enriched = _persist_unclean_shutdown_aborted_report(
-        enriched,
-        force_power_interruption=force_power,
-    )
-    _audit_unclean_shutdown_aborted_report(enriched)
-    data_service.clear_test_run_data()
-    return 1
+    try:
+        enriched = report_service.generate_report(
+            report_data,
+            recipe=recipe,
+            factory_settings=report_data.get("factorySettings"),
+        )
+        # Preserve checkpoint timing meta for duration resolution during finalize.
+        for k in ("_checkpointAt", "_checkpointSavedAt"):
+            if enriched_input.get(k) and not enriched.get(k):
+                enriched[k] = enriched_input.get(k)
+        enriched = _stamp_report_operator(enriched)
+        # Mid-test cut (still running / completed checkpoint) → power interruption.
+        # Operator-abort checkpoint (status already aborted) → keep Aborted.
+        force_power = _report_abort_cause(enriched) != ABORT_CAUSE_OPERATOR
+        enriched = _persist_unclean_shutdown_aborted_report(
+            enriched,
+            force_power_interruption=force_power,
+        )
+        _audit_unclean_shutdown_aborted_report(enriched)
+        data_service.clear_test_run_data()
+        app.logger.info(
+            "Power-loss report created id=%s type=%s operator=%s",
+            enriched.get("id"),
+            rtype,
+            stamp_un or "--",
+        )
+        return 1
+    except Exception:
+        app.logger.exception("Failed creating power-loss report from checkpoint")
+        return 0
 
 
 def _session_pending_from_checkpoint(cp: dict) -> dict:
@@ -907,12 +966,19 @@ def _session_pending_from_checkpoint(cp: dict) -> dict:
     td = cp.get("testData") if isinstance(cp.get("testData"), dict) else {}
     username = str(
         cp.get("operatedByUsername")
-        or cp.get("operatorName")
         or td.get("operatedByUsername")
+        or td.get("employeeId")
+        or cp.get("employeeId")
+        or cp.get("operatorName")
         or td.get("operatorName")
         or ""
     ).strip()
-    role = str(cp.get("operatedByRole") or td.get("operatedByRole") or "").strip()
+    role = str(
+        cp.get("operatedByRole")
+        or td.get("operatedByRole")
+        or cp.get("operatorRole")
+        or ""
+    ).strip()
     return {"username": username, "role": role}
 
 
@@ -965,39 +1031,71 @@ def _startup_session_power_audit():
                 and should_finalize_pending
             )
         )
+        # Resolve operator: mid-test checkpoint wins over a stale pending file so
+        # person X's cut is never audited as person Y from a previous session.
+        cp_pending = (
+            _session_pending_from_checkpoint(checkpoint_snapshot)
+            if isinstance(checkpoint_snapshot, dict)
+            else {"username": "", "role": ""}
+        )
         if should_log_power_logout and not pending:
-            pending = (
-                _session_pending_from_checkpoint(checkpoint_snapshot)
-                if isinstance(checkpoint_snapshot, dict)
-                else {"username": "", "role": ""}
-            )
+            pending = cp_pending
+        elif checkpoint_recoverable and isinstance(pending, dict):
+            cp_un = (cp_pending.get("username") or "").strip()
+            pend_un = (pending.get("username") or "").strip()
+            if cp_un and (not pend_un or _norm_username(cp_un) != _norm_username(pend_un)):
+                app.logger.warning(
+                    "Power-loss pending user %s != checkpoint operator %s; using checkpoint",
+                    pend_un or "--",
+                    cp_un,
+                )
+                merged = dict(cp_pending)
+                if not (merged.get("role") or "").strip():
+                    merged["role"] = (pending.get("role") or "").strip()
+                pending = merged
+
+        session_un = ""
+        session_role = ""
+        if isinstance(pending, dict):
+            session_un = (pending.get("username") or "").strip()
+            session_role = (pending.get("role") or "").strip()
+        if not session_un and checkpoint_recoverable:
+            session_un = (cp_pending.get("username") or "").strip()
+            if not session_role:
+                session_role = (cp_pending.get("role") or "").strip()
+
         if should_finalize_checkpoint or should_finalize_pending:
             try:
                 n_pending = 0
                 n_checkpoint = 0
                 if should_finalize_pending:
-                    n_pending = _abort_pending_reports_after_power_loss(None)
+                    n_pending = _abort_pending_reports_after_power_loss(session_un or None)
                 if should_finalize_checkpoint:
-                    n_checkpoint = _create_aborted_report_from_power_loss_checkpoint(None)
+                    n_checkpoint = _create_aborted_report_from_power_loss_checkpoint(
+                        session_un or None
+                    )
                 app.logger.info(
                     "Unclean shutdown report recovery: pending_finalized=%s checkpoint_finalized=%s "
-                    "session_pending=%s checkpoint_recoverable=%s had_clean_shutdown=%s",
+                    "session_pending=%s checkpoint_recoverable=%s had_clean_shutdown=%s operator=%s",
                     n_pending,
                     n_checkpoint,
                     bool(pending),
                     checkpoint_recoverable,
                     had_clean_shutdown,
+                    session_un or "--",
                 )
             except Exception:
                 app.logger.exception("Abort pending reports after power loss failed")
             if should_log_power_logout:
-                un = (pending.get("username") or "").strip()
-                role = (pending.get("role") or "").strip()
                 try:
-                    _audit_power_interruption_logout({"username": un, "role": role, "name": un})
+                    _audit_power_interruption_logout(
+                        {"username": session_un, "role": session_role, "name": session_un}
+                    )
                 except Exception:
                     app.logger.exception("Power interruption logout audit failed")
-                pending = dict(pending)
+                pending = dict(pending or {"username": session_un, "role": session_role})
+                pending["username"] = session_un
+                pending["role"] = session_role
                 pending["powerAuditLogged"] = True
                 data_service.write_session_power_audit_pending(pending)
         elif pending and had_clean_shutdown and pending.get("powerAuditLogged"):

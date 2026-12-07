@@ -1384,12 +1384,24 @@ def factory_reset() -> Dict[str, Any]:
             clean_flag.unlink()
         except Exception:
             pass
-    if test_run_path.exists():
-        try:
-            test_run_path.unlink()
-            n_storage_files += 1
-        except Exception:
-            pass
+    try:
+        clear_test_run_data()
+        n_storage_files += 1
+    except Exception:
+        if test_run_path.exists():
+            try:
+                test_run_path.unlink()
+                n_storage_files += 1
+            except Exception:
+                pass
+    # Stale APP_ROOT session leftovers must not survive a factory reset.
+    try:
+        for name in ("current_user.json", "session_power_audit_pending.json", "app_clean_stop.flag"):
+            p = _app_root_storage_dir() / name
+            if p.exists():
+                p.unlink()
+    except Exception:
+        pass
     return {
         "deleted": {
             "recipes": n_recipes,
@@ -1509,6 +1521,14 @@ def write_session_power_audit_pending(user: Dict[str, Any]):
     if user.get("powerAuditLogged"):
         payload["powerAuditLogged"] = True
     _save_json_file(path, payload)
+    # Drop any stale APP_ROOT copy so a process started without STORAGE_DIR cannot
+    # attribute power-interruption logout to a previous operator.
+    try:
+        mirror = _app_root_storage_dir() / _SESSION_POWER_AUDIT_PENDING
+        if mirror.resolve() != path.resolve() and mirror.exists():
+            mirror.unlink()
+    except Exception:
+        pass
     clear_app_clean_stop_flag()
 
 
@@ -1516,15 +1536,21 @@ def read_session_power_audit_pending() -> Optional[Dict[str, Any]]:
     path = _get_storage_path(_SESSION_POWER_AUDIT_PENDING)
     if not path.exists():
         return None
+    try:
+        if path.stat().st_size < 3:
+            return None
+    except OSError:
+        return None
     data = _load_json_file(path, default=None)
     return data if isinstance(data, dict) else None
 
 
 def delete_session_power_audit_pending():
     path = _get_storage_path(_SESSION_POWER_AUDIT_PENDING)
-    if path.exists():
+    for victim in (path, _app_root_storage_dir() / _SESSION_POWER_AUDIT_PENDING):
         try:
-            path.unlink()
+            if victim.exists():
+                victim.unlink()
         except Exception:
             pass
 
@@ -1592,24 +1618,102 @@ def clear_app_clean_stop_flag():
 # =================== TEST RUN DATA ==========================
 
 
+def _test_run_mirror_path() -> pathlib.Path:
+    """SD-card mirror of the mid-test checkpoint (survives USB 0-byte wipe after power loss)."""
+    return _app_root_storage_dir() / "test_run.json"
+
+
+def _is_usable_checkpoint(data) -> bool:
+    return isinstance(data, dict) and bool(data)
+
+
+def _load_checkpoint_candidate(path: pathlib.Path) -> Dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        if path.stat().st_size < 3:
+            return {}
+    except OSError:
+        return {}
+    data = _load_json_file(path, default={})
+    return data if _is_usable_checkpoint(data) else {}
+
+
 def save_test_run_data(test_data: Dict[str, Any]):
-    """Save in-progress test/validation checkpoint (durable for power-cut recovery)."""
+    """Save in-progress test/validation checkpoint to USB storage and SD mirror."""
+    if not isinstance(test_data, dict):
+        return
+    payload = dict(test_data)
     test_path = _get_storage_path("test_run.json")
-    _save_json_file_durable(test_path, test_data)
+    try:
+        _save_json_file_durable(test_path, payload)
+    except Exception:
+        pass
+    # Always mirror to APP_ROOT so a VFAT power-cut wipe of USB still recovers the run.
+    try:
+        mirror = _test_run_mirror_path()
+        mirror.parent.mkdir(parents=True, exist_ok=True)
+        if mirror.resolve() != test_path.resolve():
+            _save_json_file_durable(mirror, payload)
+    except Exception:
+        pass
 
 
 def get_test_run_data() -> Dict[str, Any]:
-    """Get last test run data."""
-    test_path = _get_storage_path("test_run.json")
-    return _load_json_file(test_path, default={})
+    """Get last mid-test checkpoint (freshest among USB, .bak, and SD mirror)."""
+    primary = _get_storage_path("test_run.json")
+    candidates = []
+    for path in (primary, primary.with_name(primary.name + ".bak"), _test_run_mirror_path()):
+        try:
+            if path.resolve() in {c[0].resolve() for c in candidates}:
+                continue
+        except OSError:
+            pass
+        data = _load_checkpoint_candidate(path)
+        if _is_usable_checkpoint(data):
+            candidates.append((path, data))
+
+    if not candidates:
+        return {}
+
+    def _cp_rank(item):
+        _path, data = item
+        td = data.get("testData") if isinstance(data.get("testData"), dict) else {}
+        stamp = (
+            data.get("_checkpointAt")
+            or data.get("testEndTime")
+            or td.get("testEndTime")
+            or data.get("wallElapsedSec")
+            or td.get("wallElapsedSec")
+            or td.get("durationSeconds")
+            or td.get("elapsedSeconds")
+            or 0
+        )
+        try:
+            if isinstance(stamp, (int, float)):
+                return (1, float(stamp))
+            s = str(stamp).strip()
+            if s:
+                return (2, s)
+        except Exception:
+            pass
+        return (0, "")
+
+    candidates.sort(key=_cp_rank)
+    return dict(candidates[-1][1])
 
 
 def clear_test_run_data() -> None:
     """Remove in-progress test run checkpoint (after normal complete/abort save)."""
     test_path = _get_storage_path("test_run.json")
-    if test_path.exists():
+    for path in (
+        test_path,
+        test_path.with_name(test_path.name + ".bak"),
+        _test_run_mirror_path(),
+    ):
         try:
-            test_path.unlink()
+            if path.exists():
+                path.unlink()
         except Exception:
             pass
 
