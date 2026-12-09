@@ -8908,9 +8908,16 @@ function _clearLoginPasswordField() {
     if (loginPwd) loginPwd.value = '';
 }
 
+function _ensureCurrentPasswordFieldVisible() {
+    // Admin unlock/enable hides this wrap; user mandatory/expired/profile reset must show all 3 fields (leaktest parity).
+    var oldWrap = document.getElementById('expired-reset-old-password-wrap');
+    if (oldWrap) oldWrap.style.display = '';
+}
+
 function _preparePasswordResetFields(username, focusId) {
     // Clear login password so Chromium does not autofill reset fields from it.
     _clearLoginPasswordField();
+    _ensureCurrentPasswordFieldVisible();
     var userEl = document.getElementById('expired-reset-username');
     var oldEl = document.getElementById('expired-reset-old-password');
     var newEl = document.getElementById('expired-reset-new-password');
@@ -8932,7 +8939,8 @@ function showPasswordExpiredResetScreen(username, oldPassword) {
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     if (titleEl) titleEl.textContent = 'Reset Expired Password';
-    if (subEl) subEl.textContent = 'Your password has expired. Set a new password to continue.';
+    if (subEl) subEl.textContent = 'Your password has expired. Enter current, new, and confirm password to continue.';
+    if (typeof _ensureCurrentPasswordFieldVisible === 'function') _ensureCurrentPasswordFieldVisible();
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
     if (login) login.style.display = 'none';
@@ -8956,7 +8964,8 @@ function showMandatoryPasswordResetScreen(username) {
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     if (titleEl) titleEl.textContent = 'Reset your password';
-    if (subEl) subEl.textContent = 'Your account was created with a temporary password. Choose a new password before you can use the app.';
+    if (subEl) subEl.textContent = 'Enter your current (temporary) password, then create and confirm a new password before you can use the app.';
+    if (typeof _ensureCurrentPasswordFieldVisible === 'function') _ensureCurrentPasswordFieldVisible();
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
     if (login) login.style.display = 'none';
@@ -9059,16 +9068,22 @@ function submitExpiredPasswordReset() {
     var mode = window._passwordResetScreenMode || '';
     var user = window._passwordExpiredUsername ||
         ((document.getElementById('expired-reset-username') || {}).value || '');
+    if (mode !== 'admin-unlock' && typeof _ensureCurrentPasswordFieldVisible === 'function') {
+        _ensureCurrentPasswordFieldVisible();
+    }
     var oldPwd = (document.getElementById('expired-reset-old-password') || {}).value || '';
     var p1 = (document.getElementById('expired-reset-new-password') ||
         document.getElementById('password-expired-new') || document.getElementById('pwd-reset-new') || {}).value || '';
     var p2 = (document.getElementById('expired-reset-confirm-password') ||
         document.getElementById('password-expired-confirm') || document.getElementById('pwd-reset-confirm') || {}).value || '';
-    if (mode !== 'admin-unlock' && !oldPwd) {
-        kioskAlert('Enter your current password.');
+    if (mode === 'admin-unlock') {
+        if (!p1 || !p2) { kioskAlert('Please fill all fields.'); return; }
+    } else if (!oldPwd || !p1 || !p2) {
+        // Leaktest parity: current + new + confirm together on one screen.
+        kioskAlert('Please fill all fields (current, new, and confirm password).');
         return;
     }
-    if (!p1 || p1 !== p2) { kioskAlert('Passwords do not match.'); return; }
+    if (p1 !== p2) { kioskAlert('Passwords do not match.'); return; }
     if (mode !== 'admin-unlock' && oldPwd === p1) {
         kioskAlert('New password must be different from current password.');
         return;
@@ -9101,8 +9116,14 @@ function submitExpiredPasswordReset() {
         }).then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
           .then(function (res) {
             if (res.ok) {
+                var oldWrapOk = document.getElementById('expired-reset-old-password-wrap');
+                if (oldWrapOk) oldWrapOk.style.display = '';
+                var cancelBtnOk = document.getElementById('password-reset-cancel-btn');
+                if (cancelBtnOk) cancelBtnOk.style.display = 'none';
                 window._passwordResetScreenMode = '';
                 window._adminUnlockMemberId = null;
+                window._adminTempPasswordRestoreStatus = null;
+                window._adminTempPasswordContext = null;
                 kioskAlert('Temporary password set. The user must change it on next login.');
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
                 if (typeof goToPage === 'function') goToPage('manage-members');
