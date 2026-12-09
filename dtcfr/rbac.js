@@ -380,7 +380,17 @@ function checkNavigationAccess(screenId) {
   var featureKey = SCREEN_FEATURE_MAP[screenId] || screenId;
   if (screenId === 'manage-recipes') {
     var mode = (typeof window !== 'undefined' && window.recipeListMode) ? window.recipeListMode : 'manage';
-    featureKey = mode === 'load' ? 'recipe-test' : 'recipe-manage';
+    if (mode === 'load') {
+      return canAccess(userObj || role, 'recipe-test');
+    }
+    // Manage mode: recipe-manage OR recipe-approve (approvers must be able to disable)
+    return canAccess(userObj || role, 'recipe-manage') || canAccess(userObj || role, 'recipe-approve');
+  }
+  if (screenId === 'disable-recipes') {
+    return canAccess(userObj || role, 'disable-recipes')
+      || canAccess(userObj || role, 'recipe-manage')
+      || canAccess(userObj || role, 'recipe-enable')
+      || canAccess(userObj || role, 'recipe-approve');
   }
   if (screenId === 'validate') {
     return canAccessValidationOrCalibration(userObj || role);

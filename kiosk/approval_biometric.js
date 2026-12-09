@@ -1207,12 +1207,24 @@ function finishTestRunReportSaved(reportId) {
     }
 }
 
-/** Recipe disable: verifier must have Recipe management permission card. */
+/** Recipe disable: verifier needs recipe-approve OR recipe-manage. */
 function _approvalVerifyModalOptionsForRecipeDisable() {
     return {
         purpose: 'recipe_disable',
         titleText: 'Recipe disable approval required',
-        subtitleText: 'Enter credentials for a user with Recipe management permission.',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Recipe management permission.',
+        usernameLabelText: 'Approver username',
+        usernamePlaceholder: 'Approver username',
+        emptyCredentialsMessage: 'Enter approver username and password.'
+    };
+}
+
+/** Recipe enable: verifier needs recipe-approve OR recipe-manage (create-recipe). */
+function _approvalVerifyModalOptionsForRecipeEnable() {
+    return {
+        purpose: 'recipe_enable',
+        titleText: 'Recipe enable approval required',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Create Recipe / management permission.',
         usernameLabelText: 'Approver username',
         usernamePlaceholder: 'Approver username',
         emptyCredentialsMessage: 'Enter approver username and password.'
@@ -1644,6 +1656,25 @@ function enrollMemberBiometric() {
     var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
     var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
     var ensureMember = Promise.resolve(null);
+    // TTA51_PRE_ENROLL_CREDENTIAL_GUARD
+    if (hasCreateDraft) {
+        var _draftG = window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' ? _pendingNewMemberDraft : null);
+        if (_draftG) {
+            if (typeof getStrongPasswordError === 'function') {
+                var _pe = getStrongPasswordError(String(_draftG.password || ''));
+                if (_pe) {
+                    if (typeof showAppModal === 'function') showAppModal(_pe, 'Add Member');
+                    else if (typeof showModalCompat === 'function') showModalCompat(_pe, 'Add Member');
+                    if (typeof goToPage === 'function') goToPage('add-member');
+                    return;
+                }
+            }
+            ensureMember = (typeof refreshMembersCacheThenCheckUsername === 'function')
+                ? refreshMembersCacheThenCheckUsername(String(_draftG.username || username || ''), 'Add Member')
+                    .then(function (taken) { if (taken) { if (typeof goToPage === 'function') goToPage('add-member'); return Promise.reject({ code: 'username-taken', message: 'username-taken' }); } })
+                : Promise.resolve(null);
+        }
+    }
 
     showBiometricEnrollUi({
         enrollMode: true,
@@ -1754,6 +1785,7 @@ function enrollMemberBiometric() {
             goToPage(returnPage);
         });
     }).catch(function (err) {
+        if (err && (err.code === 'username-taken' || err.message === 'username-taken')) return;
         if (_biometricEnrollCancelled) return;
         hideBiometricProgressOverlay();
         showAppModal('Fingerprint enrollment failed: ' + (err && err.message ? err.message : 'Network error'), 'Register Fingerprint');

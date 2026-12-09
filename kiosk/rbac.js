@@ -374,10 +374,19 @@ function checkNavigationAccess(screenId) {
     var mode = (typeof window !== 'undefined' && window.recipeListMode) ? window.recipeListMode : 'manage';
     // Load-recipe list uses recipeListLoadOnly in Hardness (TapDensity uses recipeListMode).
     if (typeof window !== 'undefined' && window.recipeListLoadOnly) {
-      featureKey = 'recipe-test';
-    } else {
-      featureKey = mode === 'load' ? 'recipe-test' : 'recipe-manage';
+      return canAccess(userObj || role, 'recipe-test');
     }
+    if (mode === 'load') {
+      return canAccess(userObj || role, 'recipe-test');
+    }
+    // Manage mode: recipe-manage OR recipe-approve (approvers must be able to disable)
+    return canAccess(userObj || role, 'recipe-manage') || canAccess(userObj || role, 'recipe-approve');
+  }
+  if (screenId === 'disable-recipes') {
+    return canAccess(userObj || role, 'disable-recipes')
+      || canAccess(userObj || role, 'recipe-manage')
+      || canAccess(userObj || role, 'recipe-enable')
+      || canAccess(userObj || role, 'recipe-approve');
   }
   // Shared shape picker: Quick Test needs quick-test; Create/Edit Recipe needs recipe-manage.
   if (screenId === 'shape-selection') {
