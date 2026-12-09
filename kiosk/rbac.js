@@ -266,6 +266,14 @@ function expandAllowListToInternalKeys(allowList) {
       return;
     }
     if (LEGACY_INTERNAL_KEYS.indexOf(key) !== -1 && internal.indexOf(key) === -1) internal.push(key);
+    // Match rbac_service.expand_allow_list: honor run / report-approve internals if stored raw.
+    var extraInternal = [
+      'recipe-test', 'validation-test', 'calibration-menu',
+      'test-report-approve', 'recipe-approve',
+      'validation-report-approve', 'calibration-report-approve',
+      'audit-view', 'export-usb', 'export-approve'
+    ];
+    if (extraInternal.indexOf(key) !== -1 && internal.indexOf(key) === -1) internal.push(key);
     var implied = INTERNAL_PERMISSION_IMPLICATIONS[key] || [];
     implied.forEach(function (ik) {
       if (internal.indexOf(ik) === -1) internal.push(ik);
@@ -422,10 +430,17 @@ function checkNavigationAccess(screenId) {
   if (screenId === 'validate') {
     return canAccessValidationOrCalibration(userObj || role);
   }
-  // Reports hub is shared: allow with reports-view and/or audit-view (do not block sidebar).
+  // Reports hub: view, audit, or report-approve alone (approve Unapproved without run access).
   if (screenId === 'reports') {
     var subject = userObj || role;
-    return canAccess(subject, 'reports-view') || canAccess(subject, 'audit-view');
+    if (typeof userCanAccessReportsHub === 'function') {
+      return userCanAccessReportsHub(subject);
+    }
+    return canAccess(subject, 'reports-view')
+      || canAccess(subject, 'audit-view')
+      || canAccess(subject, 'test-report-approve')
+      || canAccess(subject, 'validation-report-approve')
+      || canAccess(subject, 'calibration-report-approve');
   }
   return canAccess(userObj || role, featureKey);
 }
