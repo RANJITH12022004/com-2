@@ -1068,34 +1068,6 @@ def _report_approval_internal_key(report_type: str) -> str:
     return "test-report-approve"
 
 
-def _report_view_or_approve_internal_keys():
-    """Keys that may list/open reports for viewing or approval (not run access)."""
-    return [
-        "reports-view",
-        "test-report-approve",
-        "validation-report-approve",
-        "calibration-report-approve",
-    ]
-
-
-def _session_can_view_or_approve_reports() -> bool:
-    data_service.refresh_current_user_from_member()
-    for key in _report_view_or_approve_internal_keys():
-        if _session_has_internal(key):
-            return True
-    return False
-
-
-def _session_has_reports_view() -> bool:
-    data_service.refresh_current_user_from_member()
-    return _session_has_internal("reports-view")
-
-
-def _session_can_approve_report_type(report_type: str) -> bool:
-    data_service.refresh_current_user_from_member()
-    return _session_has_internal(_report_approval_internal_key(report_type))
-
-
 def _resolve_report_type_for_approval_verify(payload) -> str:
     """Resolve report type from approval-verify payload (reportId preferred)."""
     payload = payload or {}
@@ -2687,28 +2659,11 @@ def delete_test_run_checkpoint():
 @app.route("/api/data/reports", methods=["GET"])
 def get_reports():
     try:
-        # Approve-only profiles (report-approve cards, no run / no reports-view) must list Unapproved.
-        gate = _require_any_session_internal(
-            _report_view_or_approve_internal_keys(),
-            "Forbidden. You do not have permission to view reports.",
-        )
+        gate = _require_session_internal("reports-view", "Forbidden. You do not have permission to view reports.")
         if gate:
             return gate
         filter_type = request.args.get("filter", "all")
-        # Without reports-view, only pending approval queue — do not expose the full archive.
-        if not _session_has_reports_view():
-            filter_type = "unapproved"
         reports = data_service.list_reports(filter_type)
-        if not _session_has_reports_view():
-            # Further restrict to types this session may approve.
-            filtered = []
-            for r in reports or []:
-                if not isinstance(r, dict):
-                    continue
-                rt = str(r.get("type") or "test").strip().lower() or "test"
-                if _session_can_approve_report_type(rt):
-                    filtered.append(r)
-            reports = filtered
         return jsonify({"reports": reports}), 200
     except Exception as e:
         app.logger.exception("Error listing reports")
@@ -3044,22 +2999,13 @@ def discard_pending_report(report_id):
 @app.route("/api/data/reports/<int:report_id>", methods=["GET"])
 def get_report(report_id):
     try:
-        gate = _require_any_session_internal(
-            _report_view_or_approve_internal_keys(),
-            "Forbidden. You do not have permission to view reports.",
-        )
+        gate = _require_session_internal("reports-view", "Forbidden. You do not have permission to view reports.")
         if gate:
             return gate
         report = data_service.get_report(report_id)
-        if not report:
-            return jsonify({"error": "Report not found"}), 404
-        # Approve-only sessions may open pending reports they are allowed to approve.
-        if not _session_has_reports_view():
-            st = str(report.get("reportApprovalStatus") or "").strip().lower()
-            rt = str(report.get("type") or "test").strip().lower() or "test"
-            if st != "pending" or not _session_can_approve_report_type(rt):
-                return jsonify({"error": "Forbidden. You do not have permission to view reports."}), 403
-        return jsonify({"report": report}), 200
+        if report:
+            return jsonify({"report": report}), 200
+        return jsonify({"error": "Report not found"}), 404
     except Exception as e:
         app.logger.exception("Error getting report")
         return jsonify({"error": str(e)}), 500
@@ -3093,11 +3039,7 @@ def delete_report(report_id):
 @app.route("/api/data/members", methods=["GET"])
 def get_members():
     try:
-        # user-manage OR user-add: add-member uniqueness check must refresh the directory.
-        gate = _require_any_session_internal(
-            ["user-manage", "user-add"],
-            "Forbidden. You do not have permission to manage users.",
-        )
+        gate = _require_session_internal("user-manage", "Forbidden. You do not have permission to manage users.")
         if gate:
             return gate
         members = data_service.list_members()
@@ -3121,9 +3063,6 @@ def create_member():
             _pwd_err = _password_strength_error(str(_pwd_new))
             if _pwd_err:
                 return jsonify({"error": _pwd_err}), 400
-        _uname = str(member_data.get("username") or "").strip()
-        if _uname and data_service.get_member_by_username(_uname):
-            return jsonify({"error": "Username already exists."}), 409
         if _payload_has_protected_feature_overrides(member_data):
             return jsonify({"error": "Protected features cannot be overridden."}), 400
         if data_service.has_non_empty_feature_overrides(member_data) and not _can_assign_feature_overrides():
@@ -5182,36 +5121,6 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     return False
 
 
-def _audit_entry_wall_sort_key(entry):
-    """Sort key: wall-clock dateTime (latest first), then timestamp/id."""
-    raw = str((entry or {}).get("dateTime") or (entry or {}).get("date_time") or "").strip()
-    dt_obj = None
-    if raw:
-        for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
-            try:
-                dt_obj = datetime.strptime(raw[:19].replace("Z", ""), fmt) if fmt.startswith("%Y-%m-%dT") else datetime.strptime(raw, fmt)
-                break
-            except Exception:
-                dt_obj = None
-        if dt_obj is None and "T" in raw:
-            try:
-                dt_obj = datetime.fromisoformat(raw.replace("Z", "+00:00").split("+")[0])
-            except Exception:
-                dt_obj = None
-    ts = 0
-    try:
-        ts = int((entry or {}).get("timestamp") or 0)
-    except (TypeError, ValueError):
-        ts = 0
-    eid = 0
-    try:
-        eid = int((entry or {}).get("id") or 0)
-    except (TypeError, ValueError):
-        eid = 0
-    wall = dt_obj.timestamp() if dt_obj is not None else (ts / 1000.0 if ts else 0)
-    return (wall, ts, eid)
-
-
 def _prepare_audit_entries_for_display(entries):
     out = []
     for entry in entries or []:
@@ -5221,8 +5130,6 @@ def _prepare_audit_entries_for_display(entries):
         row["role"] = _display_role_label(row.get("role"))
         row["details"] = _humanize_audit_details(row.get("action"), row.get("details"))
         out.append(row)
-    # Latest wall-clock first (monotonic timestamp bumps can disagree with dateTime).
-    out.sort(key=_audit_entry_wall_sort_key, reverse=True)
     return out
 
 
@@ -6100,10 +6007,7 @@ def save_report_pdf(report_id):
     Body is optional (legacy ``html`` field is ignored).
     """
     try:
-        gate = _require_any_session_internal(
-            _report_view_or_approve_internal_keys(),
-            "Forbidden. You do not have permission to view reports.",
-        )
+        gate = _require_session_internal("reports-view", "Forbidden. You do not have permission to view reports.")
         if gate:
             return gate
         report = data_service.get_report(report_id)

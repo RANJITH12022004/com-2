@@ -178,19 +178,7 @@ var _approvalVerifyReturnPage = 'home';
 function openApprovalVerifyModal(options) {
     return new Promise(function (resolve, reject) {
         _approvalVerifyReturnPage = (typeof getActivePageName === 'function' ? getActivePageName() : '') || 'home';
-        // Always allow navigation onto the shared approval screen (disable-recipes / enable flows).
-        if (typeof window !== 'undefined') window._bypassApprovalVerifyNavOnce = true;
         if (typeof goToPage === 'function') goToPage('approval-verify');
-        // Force-activate page even if goToPage early-returned (RBAC/op locks/cache quirks).
-        var page = document.getElementById('page-approval-verify');
-        if (page) {
-            document.querySelectorAll('.page').forEach(function (pg) { pg.classList.remove('active'); });
-            page.classList.add('active');
-            var loginScreen = document.getElementById('page-login');
-            var appContainer = document.querySelector('.app-container');
-            if (loginScreen) { loginScreen.style.display = 'none'; loginScreen.classList.remove('active'); }
-            if (appContainer) appContainer.style.display = 'flex';
-        }
         var els = _getApprovalVerifyModalElements();
         if (!els) {
             reject(new Error('QA verification UI is missing.'));

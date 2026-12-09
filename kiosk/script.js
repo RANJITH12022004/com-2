@@ -410,21 +410,12 @@ function goToPage(pageName) {
                 pageName === 'report-preview' &&
                 typeof window !== 'undefined' &&
                 window._bypassReportPreviewRbacOnce;
-            var skipApprovalVerify =
-                pageName === 'approval-verify' &&
-                typeof window !== 'undefined' &&
-                window._bypassApprovalVerifyNavOnce;
-            if (skipApprovalVerify) {
-                window._bypassApprovalVerifyNavOnce = false;
-            }
             var skipNavForEditMember =
                 pageName === 'add-member' &&
                 typeof editingMemberId !== 'undefined' &&
                 editingMemberId != null;
             if (skipRbac) {
                 window._bypassReportPreviewRbacOnce = false;
-            } else if (skipApprovalVerify) {
-                // fall through — approval UI must open for recipe enable/disable
             } else if (skipNavForEditMember) {
                 if (typeof canEditMembers === 'function' && !canEditMembers()) {
                     if (typeof showAppModal === 'function') showAppModal('You do not have permission to edit profiles.', 'Permission');
@@ -766,16 +757,6 @@ function goBack() {
         }
     } else if (pageId === 'page-calibration-type-select') {
         goToPage('validate');
-    } else if (pageId === 'page-approval-verify') {
-        if (typeof cancelApprovalVerifyModal === 'function') {
-            cancelApprovalVerifyModal();
-            return;
-        }
-        if (typeof cancelAdminApprovalVerifyModal === 'function') {
-            cancelAdminApprovalVerifyModal();
-            return;
-        }
-        goToPage((typeof _approvalVerifyReturnPage !== 'undefined' && _approvalVerifyReturnPage) ? _approvalVerifyReturnPage : 'home');
     } else if (pageId === 'page-password-expired-reset') {
         if (window._passwordResetScreenMode === 'profile') {
             if (typeof cancelProfilePasswordReset === 'function') {
@@ -2311,42 +2292,9 @@ function _populateAuditFilterDropdowns(userEl, actionEl, fullList) {
     }
 }
 
-function _auditEntrySortMs(entry) {
-    var raw = entry && (entry.dateTime || entry.date_time || '');
-    var s = String(raw || '').trim();
-    // dd/mm/yyyy HH:MM:SS
-    var m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-    if (m) {
-        return Date.UTC(
-            parseInt(m[3], 10),
-            parseInt(m[2], 10) - 1,
-            parseInt(m[1], 10),
-            parseInt(m[4] || '0', 10),
-            parseInt(m[5] || '0', 10),
-            parseInt(m[6] || '0', 10)
-        );
-    }
-    var ts = parseInt(entry && entry.timestamp, 10);
-    return isNaN(ts) ? 0 : ts;
-}
-
-function _sortAuditEntriesLatestFirst(list) {
-    var rows = (list || []).slice();
-    rows.sort(function (a, b) {
-        var d = _auditEntrySortMs(b) - _auditEntrySortMs(a);
-        if (d) return d;
-        var tb = parseInt(b && b.timestamp, 10) || 0;
-        var ta = parseInt(a && a.timestamp, 10) || 0;
-        if (tb !== ta) return tb - ta;
-        return (parseInt(b && b.id, 10) || 0) - (parseInt(a && a.id, 10) || 0);
-    });
-    return rows;
-}
-
 function _renderAuditLogRows(tbody, list) {
     if (!tbody) return;
     tbody.innerHTML = '';
-    list = _sortAuditEntriesLatestFirst(list);
     if (!list || !list.length) {
         var emptyRow = document.createElement('tr');
         emptyRow.innerHTML = '<td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No audit entries match the filters.</td>';
@@ -2391,46 +2339,17 @@ function userCanPrintReports(userObj) {
     return userCanViewReports(u);
 }
 
-function userCanApproveReportsAccess(userObj) {
-    var u = userObj || window.currentUser;
-    if (!u) return false;
-    if (isFactorySessionUser(u)) return true;
-    if (typeof canAccess !== 'function') return false;
-    // Report-approve cards alone — do not require test/validation run access.
-    return canAccess(u, 'test-report-approve')
-        || canAccess(u, 'validation-report-approve')
-        || canAccess(u, 'calibration-report-approve');
-}
-
-function userCanAccessReportsHub(userObj) {
-    var u = userObj || window.currentUser;
-    if (!u) return false;
-    if (isFactorySessionUser(u)) return true;
-    if (typeof canAccess !== 'function') return false;
-    return canAccess(u, 'reports-view')
-        || canAccess(u, 'audit-view')
-        || userCanApproveReportsAccess(u);
-}
-
-function userCanAccessUnapprovedReports(userObj) {
-    var u = userObj || window.currentUser;
-    if (!u) return false;
-    if (isFactorySessionUser(u)) return true;
-    return (typeof userCanViewReports === 'function' && userCanViewReports(u))
-        || userCanApproveReportsAccess(u);
-}
-
 function userCanOpenReportPreview(userObj) {
     var u = userObj || window.currentUser;
     if (!u) return false;
     if (isFactorySessionUser(u)) return true;
     if (typeof canAccess !== 'function') return false;
-    // Preview: view, post-run operator path, or report-approve alone (not run access).
     return canAccess(u, 'reports-view')
         || canAccess(u, 'recipe-test')
         || canAccess(u, 'validation-test')
-        || canAccess(u, 'calibration-menu')
-        || userCanApproveReportsAccess(u);
+        || canAccess(u, 'test-report-approve')
+        || canAccess(u, 'validation-report-approve')
+        || canAccess(u, 'calibration-report-approve');
 }
 
 function denyPermission(actionLabel) {
@@ -2521,7 +2440,9 @@ function refreshShellAccessVisibility() {
         if (page === 'home') {
             ok = true;
         } else if (page === 'reports') {
-            ok = !!(u && typeof userCanAccessReportsHub === 'function' && userCanAccessReportsHub(u));
+            ok = !!(u && typeof canAccess === 'function' && (
+                canAccess(u, 'reports-view') || canAccess(u, 'audit-view')
+            ));
         } else if (page === 'validate' && u && typeof canAccessValidationOrCalibration === 'function') {
             ok = canAccessValidationOrCalibration(u);
         } else if (u && typeof canAccess === 'function') {
@@ -2544,9 +2465,6 @@ function refreshShellAccessVisibility() {
 function refreshReportsActionButtons() {
     var u = window.currentUser;
     var canReports = typeof userCanViewReports === 'function' && userCanViewReports(u);
-    var canUnapproved = typeof userCanAccessUnapprovedReports === 'function'
-        ? userCanAccessUnapprovedReports(u)
-        : canReports;
     var canAudit = typeof canViewAuditLog === 'function' && canViewAuditLog();
     var canRecipes = !!(u && typeof canAccess === 'function' && (
         canAccess(u, 'recipe-list') || canAccess(u, 'recipe-manage') || canAccess(u, 'recipe-test')
@@ -2560,7 +2478,7 @@ function refreshReportsActionButtons() {
     if (testBtn) testBtn.style.display = canReports ? '' : 'none';
     if (valBtn) valBtn.style.display = canReports ? '' : 'none';
     if (calBtn) calBtn.style.display = canReports ? '' : 'none';
-    if (unapprBtn) unapprBtn.style.display = canUnapproved ? '' : 'none';
+    if (unapprBtn) unapprBtn.style.display = canReports ? '' : 'none';
 
     var auditBtn = document.querySelector('.reports-filter-audit');
     if (auditBtn) auditBtn.style.display = canAudit ? '' : 'none';
@@ -2589,16 +2507,9 @@ function refreshReportsActionButtons() {
 async function loadReports(filterType, opts) {
     opts = opts || {};
     var canReports = typeof userCanViewReports === 'function' && userCanViewReports();
-    var canUnapproved = typeof userCanAccessUnapprovedReports === 'function'
-        ? userCanAccessUnapprovedReports()
-        : canReports;
     var canAudit = typeof canViewAuditLog === 'function' && canViewAuditLog();
-    // Approve-only (report-approve, no reports-view): land on Unapproved — not the archive.
-    if (!canReports && canUnapproved && filterType !== 'audit' && filterType !== 'unapproved') {
-        filterType = 'unapproved';
-    }
     // Audit-only users: always land on Audit Trails (do not show/block on empty reports list).
-    if (!canReports && !canUnapproved && canAudit && filterType !== 'audit') {
+    if (!canReports && canAudit && filterType !== 'audit') {
         filterType = 'audit';
         if (!opts.logView) opts = Object.assign({}, opts, { logView: true });
     }
@@ -2684,28 +2595,18 @@ async function loadReports(filterType, opts) {
     }
 
     if (!canReports) {
-        if (canUnapproved) {
-            filterType = 'unapproved';
-            currentReportFilter = 'unapproved';
-        } else if (canAudit) {
+        if (canAudit) {
             return loadReports('audit', opts);
-        } else {
-            if (typeof denyPermission === 'function') denyPermission('view reports');
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No access to reports.</td></tr>';
-            if (auditBar) auditBar.style.display = 'none';
-            return;
         }
+        if (typeof denyPermission === 'function') denyPermission('view reports');
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No access to reports.</td></tr>';
+        if (auditBar) auditBar.style.display = 'none';
+        return;
     }
 
     const filter = (filterType === 'test' || filterType === 'validation' || filterType === 'calibration' || filterType === 'unapproved')
         ? filterType
         : 'all';
-    // Approve-only sessions may only load the Unapproved queue.
-    if (!canReports && filter !== 'unapproved') {
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No access to reports.</td></tr>';
-        if (auditBar) auditBar.style.display = 'none';
-        return;
-    }
     // Server applies visibility: pending only for Unapproved; type tabs hide pending (leaktest parity).
     let reports = await getReports(filter);
 
@@ -9008,8 +8909,7 @@ function _clearLoginPasswordField() {
 }
 
 function _ensureCurrentPasswordFieldVisible() {
-    // Admin unlock/enable hides this wrap; user mandatory/expired/profile reset must show all 3 fields.
-    if (window._passwordResetScreenMode === 'admin-unlock') return;
+    // Admin unlock/enable hides this wrap; user mandatory/expired/profile reset must show all 3 fields (leaktest parity).
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     if (oldWrap) oldWrap.style.display = '';
 }
@@ -9179,7 +9079,7 @@ function submitExpiredPasswordReset() {
     if (mode === 'admin-unlock') {
         if (!p1 || !p2) { kioskAlert('Please fill all fields.'); return; }
     } else if (!oldPwd || !p1 || !p2) {
-        // Current, new, and confirm are required together on one screen.
+        // Leaktest parity: current + new + confirm together on one screen.
         kioskAlert('Please fill all fields (current, new, and confirm password).');
         return;
     }
