@@ -1659,10 +1659,19 @@ function proceedToTest() {
         if (batchEl) {
             batchEl.style.display = currentTest === 'create-recipe' ? 'none' : 'block';
         }
+        // AR: ask on Quick Test and Load only — never on recipe CREATE/EDIT.
+        var arGroup = document.getElementById('analysis-report-no-group');
+        if (arGroup) {
+            arGroup.style.display = currentTest === 'create-recipe' ? 'none' : 'block';
+        }
+        var batchSizeGroup = document.getElementById('batch-size-group');
+        if (batchSizeGroup) batchSizeGroup.style.display = 'none';
 
         // Reset form when creating a new recipe / quick test, then apply shape visibility
         if (currentTest === 'create-recipe') {
             refreshQuickTestForm();
+            var arInputClear = document.getElementById('recipe-analysis-report-no');
+            if (arInputClear) arInputClear.value = '';
         }
         if (currentTest === 'quick') {
             refreshQuickTestForm();
@@ -1711,9 +1720,13 @@ function getRecipeFromForm() {
     }
     const productName = document.getElementById('recipe-product-name')?.value || '';
     const batchNumber = document.getElementById('recipe-batch-number')?.value || '';
-    const batchSizeRaw = document.getElementById('recipe-batch-size')?.value;
-    const batchSize = (batchSizeRaw != null && String(batchSizeRaw).trim() !== '' && !isNaN(parseInt(batchSizeRaw, 10))) ? parseInt(batchSizeRaw, 10) : null;
-    const analysisReportNo = (document.getElementById('recipe-analysis-report-no')?.value || '').trim();
+    // Batch size removed from UI — never collect.
+    const batchSize = null;
+    // Analysis Report No.: Quick Test keeps field; CREATE/EDIT never stores AR from this form.
+    var analysisReportNo = '';
+    if (typeof currentTest === 'undefined' || currentTest !== 'create-recipe') {
+        analysisReportNo = (document.getElementById('recipe-analysis-report-no')?.value || '').trim();
+    }
     const sampleSize = document.getElementById('sample-size')?.value || '';
     const parameters = {};
     const parameterSamples = {};
@@ -5329,13 +5342,11 @@ async function loadRecipeById(recipeId) {
 function showBatchNumberModal() {
     const modal = document.getElementById('batch-number-modal');
     const batchInput = document.getElementById('load-recipe-batch-input');
-    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
     const arInput = document.getElementById('load-recipe-analysis-no');
     
     if (modal) {
         // Always clear run-specific fields when modal appears (same as leaktest)
         if (batchInput) batchInput.value = '';
-        if (batchSizeInput) batchSizeInput.value = '';
         if (arInput) arInput.value = '';
         modal.style.display = 'flex';
         // Focus on input after modal is shown
@@ -5353,10 +5364,8 @@ function closeBatchNumberModal() {
     const modal = document.getElementById('batch-number-modal');
     if (modal) modal.style.display = 'none';
     const batchInput = document.getElementById('load-recipe-batch-input');
-    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
     const arInput = document.getElementById('load-recipe-analysis-no');
     if (batchInput) batchInput.value = '';
-    if (batchSizeInput) batchSizeInput.value = '';
     if (arInput) arInput.value = '';
     pendingRecipeToLoad = null;
 }
@@ -5364,7 +5373,6 @@ function closeBatchNumberModal() {
 // Confirm batch number and load recipe
 function confirmBatchNumberAndLoad() {
     const batchInput = document.getElementById('load-recipe-batch-input');
-    const batchSizeInput = document.getElementById('load-recipe-batch-size-input');
     const arInput = document.getElementById('load-recipe-analysis-no');
     
     if (!batchInput || !batchInput.value.trim()) {
@@ -5388,22 +5396,12 @@ function confirmBatchNumberAndLoad() {
         return;
     }
     
-    // Update recipe with batch + optional Analysis Report No. (leaktest mapping)
+    // Update recipe with batch + optional Analysis Report No. (LOAD only). Batch size removed.
     const batchNumber = batchInput.value.trim();
-    const batchSizeRaw = batchSizeInput ? String(batchSizeInput.value || '').trim() : '';
-    let batchSize = null;
-    if (batchSizeRaw !== '') {
-        batchSize = parseInt(batchSizeRaw, 10);
-        if (isNaN(batchSize) || batchSize < 1) {
-            kioskAlert('Batch size must be a whole number of 1 or more, or leave blank.');
-            if (batchSizeInput) batchSizeInput.focus();
-            return;
-        }
-    }
     const analysisReportNo = arInput ? String(arInput.value || '').trim() : '';
     const recipeToLoad = { ...pendingRecipeToLoad };
     recipeToLoad.batchNumber = batchNumber;
-    recipeToLoad.batchSize = batchSize;
+    recipeToLoad.batchSize = null;
     recipeToLoad.analysisReportNo = analysisReportNo;
     
     closeBatchNumberModal();
@@ -5527,14 +5525,18 @@ async function editRecipe(recipeId) {
         const productNameInput = document.getElementById('recipe-product-name');
         if (productNameInput) productNameInput.value = recipe.productName || '';
 
-        // Populate Batch, optional A.R., and Sample Size
+        // CREATE/EDIT: no Batch Number, Batch Size, or Analysis Report No. prompts.
+        const batchNumberGroup = document.getElementById('batch-number-group');
+        const batchSizeGroup = document.getElementById('batch-size-group');
+        const arGroup = document.getElementById('analysis-report-no-group');
+        if (batchNumberGroup) batchNumberGroup.style.display = 'none';
+        if (batchSizeGroup) batchSizeGroup.style.display = 'none';
+        if (arGroup) arGroup.style.display = 'none';
         const batchNumberInput = document.getElementById('recipe-batch-number');
-        const batchSizeInput = document.getElementById('recipe-batch-size');
         const arInput = document.getElementById('recipe-analysis-report-no');
         const sampleSizeInput = document.getElementById('sample-size');
-        if (batchNumberInput) batchNumberInput.value = recipe.batchNumber || '';
-        if (batchSizeInput) batchSizeInput.value = (recipe.batchSize != null && recipe.batchSize !== '') ? recipe.batchSize : '';
-        if (arInput) arInput.value = recipe.analysisReportNo || '';
+        if (batchNumberInput) batchNumberInput.value = '';
+        if (arInput) arInput.value = '';
         if (sampleSizeInput) sampleSizeInput.value = recipe.sampleSize || 10;
 
         // Populate parameters and parameter samples
