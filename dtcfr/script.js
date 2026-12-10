@@ -2404,7 +2404,7 @@ function goToPage(pageName) {
     if (typeof guardReportPreviewNavigation === 'function' && guardReportPreviewNavigation(pageName)) {
         return;
     }
-    if (window._mandatoryPasswordResetPending && pageName !== 'password-expired-reset') {
+    if (window._mandatoryPasswordResetPending && pageName !== 'password-expired-reset' && pageName !== 'login') {
         showAppModal('Please reset your password to continue.', 'Reset Password');
         return;
     }
@@ -2770,7 +2770,53 @@ function login() {
     });
 }
 
+function _clearLoginPasswordField() {
+    var loginPwd = document.getElementById('login-pwd');
+    if (loginPwd) loginPwd.value = '';
+}
+
+function _preparePasswordResetFields(username, focusId) {
+    // Clear login password so Chromium does not autofill reset fields from it.
+    _clearLoginPasswordField();
+    var userEl = document.getElementById('expired-reset-username');
+    var oldEl = document.getElementById('expired-reset-old-password');
+    var newEl = document.getElementById('expired-reset-new-password');
+    var confEl = document.getElementById('expired-reset-confirm-password');
+    if (userEl) userEl.value = username || '';
+    // Never pre-fill password fields. Autofill from login broke the reset cycle.
+    if (oldEl) oldEl.value = '';
+    if (newEl) newEl.value = '';
+    if (confEl) confEl.value = '';
+    var focusEl = focusId ? document.getElementById(focusId) : oldEl;
+    if (focusEl && typeof focusEl.focus === 'function') focusEl.focus();
+}
+
+function _finishPasswordResetRequireLogin(username, message) {
+    window._mandatoryPasswordResetPending = false;
+    window._passwordResetScreenMode = '';
+    window._passwordExpiredUsername = '';
+    try { currentUser = null; } catch (eClr) {}
+    window.currentUser = null;
+    try { localStorage.removeItem('currentUser'); } catch (eLs) {}
+    if (typeof _restoreSidebarAndHeaderAfterExpiredReset === 'function') {
+        try { _restoreSidebarAndHeaderAfterExpiredReset(); } catch (eRest) {}
+    }
+    if (typeof showLoginScreen === 'function') {
+        showLoginScreen();
+    } else if (typeof goToPage === 'function') {
+        goToPage('login');
+    }
+    var loginUid = document.getElementById('login-uid');
+    var loginPwd = document.getElementById('login-pwd');
+    if (loginUid) loginUid.value = username || '';
+    if (loginPwd) loginPwd.value = '';
+    if (typeof showAppModal === 'function') {
+        showAppModal(message || 'Password updated. Please log in with your new password.', 'Reset Password');
+    }
+}
+
 function showPasswordExpiredResetScreen(username, oldPassword) {
+    window._passwordExpiredUsername = username || '';
     window._passwordResetScreenMode = 'expired';
     window._mandatoryPasswordResetPending = false;
     _setPasswordResetCancelVisible(false);
@@ -2783,20 +2829,17 @@ function showPasswordExpiredResetScreen(username, oldPassword) {
     if (login) login.style.display = 'none';
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
+    void oldPassword; // never inject login password into reset fields
     setTimeout(function () {
-        var userEl = document.getElementById('expired-reset-username');
-        var oldEl = document.getElementById('expired-reset-old-password');
-        var newEl = document.getElementById('expired-reset-new-password');
-        var confEl = document.getElementById('expired-reset-confirm-password');
-        if (userEl) userEl.value = username || '';
-        if (oldEl) oldEl.value = oldPassword || '';
-        if (newEl) { newEl.value = ''; }
-        if (confEl) { confEl.value = ''; }
-        if (newEl && typeof newEl.focus === 'function') newEl.focus();
+        _preparePasswordResetFields(username, 'expired-reset-old-password');
     }, 60);
+    setTimeout(function () {
+        _preparePasswordResetFields(username, null);
+    }, 350);
 }
 
 function showMandatoryPasswordResetScreen(username) {
+    window._passwordExpiredUsername = username || '';
     window._passwordResetScreenMode = 'mandatory';
     window._mandatoryPasswordResetPending = true;
     _setPasswordResetCancelVisible(false);
@@ -2804,7 +2847,7 @@ function showMandatoryPasswordResetScreen(username) {
     var subEl = document.getElementById('password-reset-page-subtitle');
     if (titleEl) titleEl.textContent = 'Reset your password';
     if (subEl) {
-        subEl.textContent = 'Your account was created with a temporary password. Choose a new password that only you know before you can use the app.';
+        subEl.textContent = 'Your account was created with a temporary password. Choose a new password before you can use the app.';
     }
     var login = document.getElementById('page-login');
     var app = document.querySelector('.app-container');
@@ -2812,16 +2855,11 @@ function showMandatoryPasswordResetScreen(username) {
     if (app) app.style.display = 'flex';
     goToPage('password-expired-reset');
     setTimeout(function () {
-        var userEl = document.getElementById('expired-reset-username');
-        var oldEl = document.getElementById('expired-reset-old-password');
-        var newEl = document.getElementById('expired-reset-new-password');
-        var confEl = document.getElementById('expired-reset-confirm-password');
-        if (userEl) userEl.value = username || '';
-        if (oldEl) oldEl.value = '';
-        if (newEl) { newEl.value = ''; }
-        if (confEl) { confEl.value = ''; }
-        if (oldEl && typeof oldEl.focus === 'function') oldEl.focus();
+        _preparePasswordResetFields(username, 'expired-reset-old-password');
     }, 60);
+    setTimeout(function () {
+        _preparePasswordResetFields(username, null);
+    }, 350);
 }
 
 function _setPasswordResetCancelVisible(visible) {
@@ -2951,16 +2989,23 @@ function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
             wrap.setAttribute('hidden', 'hidden');
             wrap.setAttribute('aria-hidden', 'true');
         }
-        var userEl = document.getElementById('expired-reset-username');
-        var oldEl = document.getElementById('expired-reset-old-password');
+        if (typeof _preparePasswordResetFields === 'function') {
+            _preparePasswordResetFields(username, null);
+        }
         var newEl = document.getElementById('expired-reset-new-password');
-        var confEl = document.getElementById('expired-reset-confirm-password');
-        if (userEl) userEl.value = username || '';
-        if (oldEl) oldEl.value = '';
-        if (newEl) newEl.value = '';
-        if (confEl) confEl.value = '';
         if (newEl && typeof newEl.focus === 'function') newEl.focus();
     }, 60);
+    setTimeout(function () {
+        var wrap2 = document.getElementById('expired-reset-old-password-wrap');
+        if (wrap2) {
+            wrap2.style.display = 'none';
+            wrap2.setAttribute('hidden', 'hidden');
+            wrap2.setAttribute('aria-hidden', 'true');
+        }
+        if (typeof _preparePasswordResetFields === 'function') {
+            _preparePasswordResetFields(username, null);
+        }
+    }, 350);
 }
 
 function cancelAdminUnlockPasswordReset() {
@@ -3106,17 +3151,12 @@ function submitMandatoryPasswordReset() {
         return res.text().then(function (text) { return { ok: res.ok, status: res.status, body: { error: text } }; });
     }).then(function (result) {
         var data = result.body || {};
-        if (result.ok && data.ok && data.user) {
-            window._mandatoryPasswordResetPending = false;
-            window._passwordResetScreenMode = 'expired';
-            window.currentUser = data.user;
-            try { localStorage.setItem('currentUser', JSON.stringify(data.user)); } catch (e) {}
-            if (typeof currentUser !== 'undefined') currentUser = data.user;
-            updateProfileFromCurrentUser(data.user);
-            _restoreSidebarAndHeaderAfterExpiredReset();
-            showAppContainer();
-            refreshActiveQaCount();
-            goToPage('home');
+        if (result.ok && data.ok) {
+            var uname = username || (data.user && (data.user.username || data.user.name)) || '';
+            _finishPasswordResetRequireLogin(
+                uname,
+                'Password updated. Please log in with your new password.'
+            );
             return;
         }
         var msg = (data && data.error) ? String(data.error) : ('Password reset failed (HTTP ' + result.status + ').');
@@ -3167,13 +3207,10 @@ function submitExpiredPasswordReset() {
     }).then(function (result) {
         var data = result.body || {};
         if (result.ok && data.ok) {
-            _restoreSidebarAndHeaderAfterExpiredReset();
-            showLoginScreen();
-            var loginUid = document.getElementById('login-uid');
-            var loginPwd = document.getElementById('login-pwd');
-            if (loginUid) loginUid.value = username;
-            if (loginPwd) loginPwd.value = '';
-            showAppModal('Password updated. Please log in with your new password.', 'Reset Password');
+            _finishPasswordResetRequireLogin(
+                username,
+                'Password updated. Please log in with your new password.'
+            );
             return;
         }
         var msg = (data && data.error) ? String(data.error) : ('Password reset failed (HTTP ' + result.status + ').');

@@ -4209,7 +4209,15 @@ def password_expired_reset():
         updated_member = data_service.set_member_password(int(member.get("id")), new_password)
         data_service.clear_mandatory_password_reset_flags(int(member.get("id")))
         updated_member = data_service.get_member(int(member.get("id"))) or updated_member
-        data_service.record_successful_login(username)
+        # Hardness parity: expired reset requires a fresh login with the new password.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         safe_member = data_service.sanitize_member_for_client(updated_member) or dict(updated_member)
         _audit_event(
             action="Password reset",
@@ -4220,7 +4228,7 @@ def password_expired_reset():
             details="Password reset after expiry",
             target_user=updated_member.get("username") or "",
         )
-        return jsonify({"ok": True, "member": safe_member}), 200
+        return jsonify({"ok": True, "member": safe_member, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -4254,17 +4262,23 @@ def mandatory_password_reset():
             return jsonify({"ok": False, "error": "New password must be different from your current password."}), 400
         if data_service.new_password_matches_creation_commitment(member, new_password):
             return jsonify(
-                {"ok": False, "error": "New password must be different from the password set when your account was created."}
+                {"ok": False, "error": "New password must be different from the temporary password set by an administrator."}
             ), 400
         data_service.complete_mandatory_password_reset(username, new_password)
-        data_service.record_successful_login(username)
+        # Hardness parity: do not open a session — UI must force a fresh login.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         refreshed = data_service.get_member(int(member.get("id")))
         user = dict(refreshed) if refreshed else dict(auth_user)
         user.pop("password", None)
         user.pop("creationPasswordSalt", None)
         user.pop("creationPasswordHash", None)
-        data_service.save_current_user(user)
-        data_service.write_session_power_audit_pending(user)
         safe_user = data_service.sanitize_member_for_client(user) or user
         _audit_event(
             action="Password reset",
@@ -4272,10 +4286,10 @@ def mandatory_password_reset():
             entity_type="member",
             entity_id=member.get("id"),
             entity_name=member.get("username") or member.get("name") or "",
-            details="Mandatory first password change completed",
+            details="Mandatory password reset completed",
             target_user=member.get("username") or "",
         )
-        return jsonify({"ok": True, "user": safe_user}), 200
+        return jsonify({"ok": True, "user": safe_user, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:

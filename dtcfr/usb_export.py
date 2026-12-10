@@ -249,12 +249,13 @@ def _is_boot_or_installer_partition(node: Dict[str, Any], has_siblings: bool) ->
     combined = " ".join((label, partlabel))
     if fstype in _BOOT_FS:
         return True
-    if "rufus" in combined or "uefi_ntfs" in combined or "uefi:ntfs" in combined:
+    # Rufus ESP crumbs only — large sibling data volumes must remain exportable.
+    if ("rufus" in combined or "uefi_ntfs" in combined or "uefi:ntfs" in combined) and 0 < size_bytes <= 128 * 1024 * 1024:
         return True
     if label in _BOOT_LABEL_EXACT or partlabel in _BOOT_LABEL_EXACT:
         return True
-    if label.startswith("cccoma") or "x64fre" in label or "winpe" in label:
-        return True
+    # Do NOT hide large Windows/ISO data volumes (Hardness lists them for export).
+    # Only exact boot labels / tiny FAT crumbs are filtered above and below.
     if "efi" in parttype or "bios boot" in parttype or parttype == "microsoft reserved":
         return True
     # Tiny FAT sibling (typical Rufus UEFI:NTFS / ESP, often /dev/sdb2).
@@ -325,7 +326,7 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         no child partitions with a filesystem (e.g. /dev/sdb formatted as VFAT)
 
     Never lists both a parent disk and its partitions.
-    Hides OS/internal USB and Rufus/ESP/ISO installer media (e.g. RUFUS_BOOT).
+    Hides OS/internal USB and tiny Rufus/ESP boot crumbs (e.g. 1MB RUFUS_BOOT); keeps the main data volume (Hardness parity).
     """
     flat = _lsblk_tree()
     root_pk = _root_pkname()
@@ -394,8 +395,6 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
 
     out: List[Dict[str, Any]] = []
     for parts in by_disk.values():
-        if _disk_looks_like_installer(parts):
-            continue
         has_siblings = len(parts) > 1
         for item in parts:
             if _is_boot_or_installer_partition(item, has_siblings):
