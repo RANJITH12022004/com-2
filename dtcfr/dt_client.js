@@ -918,13 +918,14 @@
     }
 
     // Ready (TR received) → Start. No recipe loaded → Quick Test for product/batch/mode/media/mesh.
+    // Shared-bath may mark Start-ready with no formal server run — still collect details / arm run.
     if (phase === 'ready') {
       DT.selectedBasket = basket;
       if (!DT.fromRecipe[basket] && !DT.products[basket]) {
         openQuickTestSetup(basket, { fromReady: true });
         return;
       }
-      // Recipe already loaded — confirm then start motors
+      // Recipe already loaded — confirm then start motors (dtConfirmStart arms IDLE → preheat if needed)
       promptConfirmStart(basket);
       return;
     }
@@ -1103,28 +1104,66 @@
       window.dtConfirmStart();
     };
 
-    // After TR → Start → Quick Test: patch setup onto the armed run, then start motors
+    // After TR → Start → Quick Test: patch setup onto the armed run, then start motors.
+    // Shared-bath UI may show Start-ready on the sibling without a formal server run (IDLE).
+    // In that case create a real preheat with these details, then confirm start.
     if (fromReady || DT.btnPhase[basket] === 'ready' || DT.btnPhase[basket] === 'preheating' || DT.running[basket]) {
-      api('/api/data/dt/runs/' + basket + '/setup', {
-        method: 'POST',
-        body: {
-          productName: name,
-          batchNumber: batch,
-          arNumber: arNumber || '',
-          mode: mode,
-          durationMinutes: duration,
-          media: media,
-          mesh: mesh,
-          recipeName: name,
-          setTemperature: temp,
-        },
-      }).then(function (res) {
-        if (!res.ok) throw new Error(res.error || 'Failed to apply setup');
-        afterSetup();
-      }).catch(function (e) {
+      var setupBody = {
+        productName: name,
+        batchNumber: batch,
+        arNumber: arNumber || '',
+        mode: mode,
+        durationMinutes: duration,
+        media: media,
+        mesh: mesh,
+        recipeName: name,
+        setTemperature: temp,
+      };
+      var failQt = function (e) {
         if (startBtn) startBtn.disabled = false;
-        toast(e.message || 'Failed to apply setup', 'error');
-      });
+        toast((e && e.message) || 'Failed to apply setup', 'error');
+      };
+      api('/api/data/dt/runs/' + basket)
+        .then(function (gres) {
+          var state = String((((gres || {}).run) || {}).state || '').toUpperCase();
+          if (state === 'PREHEAT' || state === 'READY' || state === 'AWAIT_CONFIRM') {
+            return api('/api/data/dt/runs/' + basket + '/setup', {
+              method: 'POST',
+              body: setupBody,
+            }).then(function (res) {
+              if (!res.ok) throw new Error(res.error || 'Failed to apply setup');
+              afterSetup();
+            });
+          }
+          // UI-only ready / IDLE: arm a formal run with Quick Test params, then start.
+          DT.running[basket] = true;
+          syncDtNavLock();
+          applySharedBathPreheatUi();
+          return api('/api/data/dt/runs/' + basket + '/preheat', {
+            method: 'POST',
+            body: {
+              setTemperature: temp,
+              mode: mode,
+              durationMinutes: duration,
+              basketConfig: DT.basketConfig,
+              productName: name,
+              batchNumber: batch,
+              arNumber: arNumber || '',
+              recipeName: name,
+              media: media,
+              mesh: mesh,
+            },
+          }).then(function (pres) {
+            if (!pres.ok) throw new Error(pres.error || 'Could not arm basket for start');
+            DT.heaterOn[1] = true;
+            DT.heaterOn[2] = true;
+            DT.bathHeaterOn = true;
+            DT.heaterManual[basket] = false;
+            updateHeaterIndicators();
+            afterSetup();
+          });
+        })
+        .catch(failQt);
       return;
     }
 
@@ -1854,6 +1893,10 @@
       return;
     }
 
+    // Stale single-flight lock (e.g. after prior approval) must not block this session popup.
+    if (DT.pendingReportOpenInFlight && !viewingPending) {
+      DT.pendingReportOpenInFlight = false;
+    }
     if (viewingPending || DT.pendingReportOpenInFlight) {
       if (rid != null) {
         toast(
@@ -1935,11 +1978,15 @@
         if (terminal) {
           finishBasketUi(basket);
           var wasAborted = !!(run.aborted || run.state === 'ABORTED');
-          toast(run.status || run.state, wasAborted ? 'error' : 'success');
+          toast(
+            wasAborted ? 'Test stopped' : 'Test complete — report pending approval',
+            wasAborted ? 'error' : 'success'
+          );
           openPendingTestReport(res, { aborted: wasAborted, basket: basket });
         } else if (run.state === 'IDLE' && DT.running[basket]) {
           // Server cleared the run after auto-save; treat as finished.
           finishBasketUi(basket);
+          toast('Test complete — report pending approval', 'success');
           openPendingTestReport(res, { aborted: false, basket: basket });
         }
       }).catch(function () {});

@@ -9087,7 +9087,22 @@ function openRecipeDisableModal(recipeId) {
     var ta = document.getElementById('recipe-disable-remarks');
     if (ta) ta.value = '';
     var overlay = document.getElementById('recipe-disable-overlay');
-    if (overlay) overlay.style.display = 'flex';
+    if (overlay) overlay.style.display = 'none';
+    var recipe = lastDisplayedRecipes && lastDisplayedRecipes.find(function (r) { return Number(r.id) === Number(recipeId); });
+    var label = (recipe && (recipe.productName || recipe.name)) ? (recipe.productName || recipe.name) : ('#' + recipeId);
+    var confirmFn = (typeof showConfirmModal === 'function') ? showConfirmModal : null;
+    var proceed = function (ok) {
+        if (!ok) {
+            window._recipeDisableId = null;
+            return;
+        }
+        submitRecipeDisable();
+    };
+    if (confirmFn) {
+        confirmFn('Disable recipe "' + label + '"?', 'Disable Recipe').then(proceed);
+    } else {
+        proceed(window.confirm('Disable recipe "' + label + '"?'));
+    }
 }
 
 function closeRecipeDisableModal() {
@@ -9611,7 +9626,26 @@ function openRecipeEnableModal(recipeId) {
     var ta = document.getElementById('recipe-enable-remarks');
     if (ta) ta.value = '';
     var overlay = document.getElementById('recipe-enable-overlay');
-    if (overlay) overlay.style.display = 'flex';
+    if (overlay) overlay.style.display = 'none';
+    var label = '#' + recipeId;
+    try {
+        var rowBtn = null;
+        // Prefer name from disabled-recipes table context if present in cache-less UI
+        label = 'recipe #' + recipeId;
+    } catch (eLabel) {}
+    var confirmFn = (typeof showConfirmModal === 'function') ? showConfirmModal : null;
+    var proceed = function (ok) {
+        if (!ok) {
+            window._recipeEnableId = null;
+            return;
+        }
+        submitRecipeEnable();
+    };
+    if (confirmFn) {
+        confirmFn('Enable this recipe?', 'Enable Recipe').then(proceed);
+    } else {
+        proceed(window.confirm('Enable this recipe?'));
+    }
 }
 
 function closeRecipeEnableModal() {
