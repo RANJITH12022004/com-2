@@ -118,11 +118,13 @@ def calibrate_bath(
     channel_results: List[Dict[str, Any]] = []
     try:
         for sensor in BATH_SENSORS:
+            # Per-channel success audits are suppressed; calibrate_bath writes one combined row.
             result = calibrate(
                 sensor=sensor,
                 temperature=temperature,
                 operator=operator,
                 verifier=verifier,
+                write_success_audit=False,
             )
             if not result.get("ok"):
                 return {
@@ -253,6 +255,7 @@ def calibrate(
     temperature: float,
     operator: Optional[Dict[str, Any]] = None,
     verifier: Optional[Dict[str, Any]] = None,
+    write_success_audit: bool = True,
 ) -> Dict[str, Any]:
     if sensor:
         sensor_id = _normalize_sensor(sensor)
@@ -307,29 +310,30 @@ def calibrate(
         "verifierRole": (verifier or {}).get("role"),
     }
 
-    _audit(
-        "Calibration performed",
-        f"Shared bath | sensor {sensor_id} | before {before}°C → after {after}°C | measured {temperature}°C"
-        + (f" | verified by {_verifier_audit_line(verifier)}" if _verifier_audit_line(verifier) else ""),
-        entity_type="calibration",
-        entity_id=sensor_id,
-        outcome="success",
-        signature={
-            "mode": "approval-verify",
-            "username": (verifier or {}).get("username"),
-            "role": (verifier or {}).get("role"),
-        } if verifier else None,
-        extra={
-            "sensor": sensor_id,
-            "beforeValue": before,
-            "afterValue": after,
-            "setTemperature": temperature,
-            "mock": hw.is_mock_mode(),
-            "changedFields": ["calibrationOffset", sensor_id],
-            "before": {sensor_id: before},
-            "after": {sensor_id: after},
-        },
-    )
+    if write_success_audit:
+        _audit(
+            "Calibration performed",
+            f"Shared bath | sensor {sensor_id} | before {before}°C → after {after}°C | measured {temperature}°C"
+            + (f" | verified by {_verifier_audit_line(verifier)}" if _verifier_audit_line(verifier) else ""),
+            entity_type="calibration",
+            entity_id=sensor_id,
+            outcome="success",
+            signature={
+                "mode": "approval-verify",
+                "username": (verifier or {}).get("username"),
+                "role": (verifier or {}).get("role"),
+            } if verifier else None,
+            extra={
+                "sensor": sensor_id,
+                "beforeValue": before,
+                "afterValue": after,
+                "setTemperature": temperature,
+                "mock": hw.is_mock_mode(),
+                "changedFields": ["calibrationOffset", sensor_id],
+                "before": {sensor_id: before},
+                "after": {sensor_id: after},
+            },
+        )
 
     report = {
         "type": "calibration",
