@@ -160,9 +160,11 @@ def _internal_uuids(env: Optional[Dict[str, str]] = None) -> Set[str]:
 
 
 _SKIP_FS = frozenset({"", "swap", "linux_raid_member", "crypto_luks", "lvm2_member"})
+# Only filesystems that this kiosk can reliably mount and write PDF/audit exports to.
+# NTFS installer images (Rufus Windows sticks) often fail to mount and produced the
+# misleading "format FAT32/exFAT" export error — do not offer them as destinations.
 _EXPORT_FS = frozenset({
-    "vfat", "fat", "fat12", "fat16", "fat32", "exfat", "ntfs", "ntfs3", "msdos",
-    "ext2", "ext3", "ext4", "btrfs", "xfs",
+    "vfat", "fat", "fat12", "fat16", "fat32", "exfat", "msdos",
 })
 _BOOT_FS = frozenset({"iso9660", "udf", "squashfs", "iso"})
 _BOOT_LABEL_EXACT = frozenset({
@@ -254,8 +256,9 @@ def _is_boot_or_installer_partition(node: Dict[str, Any], has_siblings: bool) ->
         return True
     if label in _BOOT_LABEL_EXACT or partlabel in _BOOT_LABEL_EXACT:
         return True
-    # Do NOT hide large Windows/ISO data volumes (Hardness lists them for export).
-    # Only exact boot labels / tiny FAT crumbs are filtered above and below.
+    # Windows ISO / Rufus installer payload labels are not data pendrives.
+    if label.startswith("cccoma") or "x64fre" in label or "winpe" in label:
+        return True
     if "efi" in parttype or "bios boot" in parttype or parttype == "microsoft reserved":
         return True
     # Tiny FAT sibling (typical Rufus UEFI:NTFS / ESP, often /dev/sdb2).
@@ -326,7 +329,7 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         no child partitions with a filesystem (e.g. /dev/sdb formatted as VFAT)
 
     Never lists both a parent disk and its partitions.
-    Hides OS/internal USB and tiny Rufus/ESP boot crumbs (e.g. 1MB RUFUS_BOOT); keeps the main data volume (Hardness parity).
+    Hides OS/internal USB, Rufus/ESP crumbs, and Windows ISO payloads. Only FAT32/exFAT (vfat) data volumes are offered for export writes.
     """
     flat = _lsblk_tree()
     root_pk = _root_pkname()
@@ -347,9 +350,7 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         fs_type = (node.get("fstype") or "").strip().lower()
         if not fs_type or fs_type in _SKIP_FS:
             continue
-        if fs_type not in _EXPORT_FS and not _usable_fs(fs_type):
-            continue
-        if fs_type in _BOOT_FS:
+        if fs_type not in _EXPORT_FS:
             continue
         pk = (node.get("pkname") or "").strip()
         if pk:
@@ -379,7 +380,7 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         fs_type = (node.get("fstype") or "").strip().lower()
         if not fs_type or fs_type in _SKIP_FS or fs_type in _BOOT_FS:
             continue
-        if fs_type not in _EXPORT_FS and not _usable_fs(fs_type):
+        if fs_type not in _EXPORT_FS:
             continue
         entry = _pendrive_entry(node)
         entry["partlabel"] = (node.get("partlabel") or "").strip()

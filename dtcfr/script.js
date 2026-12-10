@@ -3977,12 +3977,25 @@ function _friendlyExportError(err) {
     if (err && err.message) raw = String(err.message);
     else if (typeof err === 'string') raw = err;
     var t = raw.toLowerCase();
-    if (t.indexOf('no external pendrive') !== -1 || t.indexOf('not detected') !== -1)
-        return 'No external pendrive detected. Please connect a USB pendrive and try again.';
+    if (
+        t.indexOf('no external pendrive') !== -1 ||
+        t.indexOf('no exportable') !== -1 ||
+        t.indexOf('not detected') !== -1
+    ) {
+        return 'No exportable USB found. Connect a FAT32/exFAT pendrive and try again.';
+    }
     if (t.indexOf('multiple pendrives') !== -1)
         return 'Multiple pendrives detected. Please disconnect extras and try again.';
-    if (t.indexOf('could not access') !== -1 || t.indexOf('not authorized') !== -1 || t.indexOf('mount') !== -1)
-        return 'Could not access the pendrive. Reconnect it and try again.';
+    if (
+        t.indexOf('could not access') !== -1 ||
+        t.indexOf('could not mount') !== -1 ||
+        t.indexOf('error mounting') !== -1 ||
+        t.indexOf('wrong fs type') !== -1 ||
+        t.indexOf('not authorized') !== -1 ||
+        t.indexOf('mount') !== -1
+    ) {
+        return 'Could not mount the pendrive. Use a FAT32/exFAT data pendrive and try again.';
+    }
     if (t.indexOf('disk full') !== -1 || t.indexOf('no space') !== -1)
         return 'Pendrive is full. Free space or use a different pendrive.';
     return 'Failed to export. Please format the pendrive (FAT32 or exFAT) and try again.';

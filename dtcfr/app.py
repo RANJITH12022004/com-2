@@ -6179,17 +6179,31 @@ def _friendly_export_error(exc_or_msg):
     actionable without dumping dbus noise.
     """
     text = (str(exc_or_msg) if exc_or_msg is not None else "").lower()
-    if "no external pendrive" in text or "not detected" in text or "no exportable" in text:
+    if (
+        "no external pendrive" in text
+        or "not detected" in text
+        or "no exportable" in text
+    ):
         return (
             "No exportable USB found. Connect a FAT32/exFAT pendrive and try again. "
-            "Whole-disk formatted sticks (no partition table) are supported."
+            "Windows/Rufus installer sticks are not supported for export."
         )
     if "multiple pendrives" in text:
         return "Multiple pendrives detected. Please disconnect extras and try again."
     if "udisks2" in text and ("inactive" in text or "not running" in text or "dead" in text):
         return "USB disk service is not running. Restart the instrument and try again."
-    if "could not mount" in text or "mount failed" in text or "not authorized" in text:
-        return "Could not mount the pendrive. Reconnect it and try again."
+    if (
+        "could not mount" in text
+        or "mount failed" in text
+        or "error mounting" in text
+        or "wrong fs type" in text
+        or "bad superblock" in text
+        or "not authorized" in text
+    ):
+        return (
+            "Could not mount the pendrive for writing. "
+            "Use a FAT32/exFAT data pendrive (not a Windows installer stick) and try again."
+        )
     if "no space left" in text or "disk full" in text:
         return "Pendrive is full. Free space or use a different pendrive."
     if "selected pendrive" in text and "no longer" in text:
