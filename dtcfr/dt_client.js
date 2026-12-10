@@ -55,6 +55,10 @@
     pendingReportSeqById: {},
     /** basket -> reportId for this dual-beaker session (survives until approve/defer). */
     sessionPendingByBasket: {},
+    /** Baskets that actually started a test this session (motors running). */
+    sessionStartedBaskets: {},
+    /** Baskets that reached a terminal finish this session. */
+    sessionFinishedBaskets: {},
   };
 
   // Declared early so nav-lock helpers can close over them (assigned in validation section).
@@ -658,6 +662,10 @@
     DT.pendingReportFinishSeqByBasket = {};
     DT.pendingReportSeqById = {};
     DT.sessionPendingByBasket = {};
+    DT.sessionStartedBaskets = {};
+    DT.sessionFinishedBaskets = {};
+    DT.sessionStartedBaskets = {};
+    DT.sessionFinishedBaskets = {};
     try { clearValAwaitingSave(); } catch (e0) {}
     try { clearValSession(); } catch (e0b) {}
     try { window.pendingRecipeToLoad = null; } catch (e) {}
@@ -1771,6 +1779,33 @@
     return (DT.btnPhase[other] || 'idle') === 'running';
   }
 
+  function markSessionBasketStarted(basket) {
+    if (basket !== 1 && basket !== 2) return;
+    DT.sessionStartedBaskets = DT.sessionStartedBaskets || {};
+    DT.sessionStartedBaskets[basket] = true;
+  }
+
+  function markSessionBasketFinished(basket) {
+    if (basket !== 1 && basket !== 2) return;
+    DT.sessionFinishedBaskets = DT.sessionFinishedBaskets || {};
+    DT.sessionFinishedBaskets[basket] = true;
+  }
+
+  /**
+   * Dual-beaker session: if the sibling also started a test, wait until it finishes
+   * before opening any report. Single-beaker sessions open immediately.
+   */
+  function siblingSessionStillOutstanding(basket) {
+    var other = basket === 2 ? 1 : 2;
+    if ((DT.btnPhase[other] || 'idle') === 'running') return true;
+    if (DT.running && DT.running[other]) return true;
+    var started = DT.sessionStartedBaskets || {};
+    var finished = DT.sessionFinishedBaskets || {};
+    if (started[other] && !finished[other]) return true;
+    if (siblingAwaitingSavedReportId(basket)) return true;
+    return false;
+  }
+
   function siblingAwaitingSavedReportId(basket) {
     var other = basket === 2 ? 1 : 2;
     var map = DT.pendingReportAwaitingIdByBasket || {};
@@ -1974,10 +2009,10 @@
   };
 
   /**
-   * After a basket finishes: enqueue its report, then open at most one gated preview
-   * via the shared FIFO opener. Never open "this" id directly — that races when both
-   * baskets finish in the same poll window and drops the sibling from the queue.
-   * Do not wait for the sibling basket to finish — first finished opens first.
+   * After a basket finishes: enqueue its report. If the sibling also started a test
+   * this session, wait until that sibling finishes too; then open gated previews
+   * one after another via the shared FIFO opener (approve opens the next).
+   * Single-beaker sessions still open immediately.
    */
   function openPendingTestReport(res, opts) {
     opts = opts || {};
@@ -2013,19 +2048,29 @@
     setAwaitingSavedReportId(basket, false);
 
     // Always enqueue this session finish first so the sibling is never lost.
+    markSessionBasketFinished(basket);
     if (rid != null) {
       enqueuePendingReport(rid, basket);
     }
 
     var viewingPending = isViewingPendingApproval();
-    var siblingAwaiting = siblingAwaitingSavedReportId(basket);
-    if (viewingPending || siblingAwaiting) {
+    var siblingOutstanding = siblingSessionStillOutstanding(basket);
+    if (viewingPending || siblingOutstanding) {
       if (rid != null) {
-        toast(
-          'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
-            ' — report queued for approval after the current one',
-          'info'
-        );
+        var other = basket === 2 ? 1 : 2;
+        if (siblingOutstanding && !viewingPending) {
+          toast(
+            'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
+              ' — waiting for Beaker ' + other + ' to finish before opening reports',
+            'info'
+          );
+        } else {
+          toast(
+            'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
+              ' — report queued for approval after the current one',
+            'info'
+          );
+        }
       }
       return;
     }
@@ -2042,8 +2087,7 @@
       toast('Basket ' + basket + ' aborted — report pending approval', 'info');
     }
 
-    // Open the earliest unfinished session report (FIFO). Sibling may still be running —
-    // that must not block showing the first finished beaker's report.
+    // Both session tests finished (or only one beaker ran): open FIFO one after another.
     DT.pendingReportOpenInFlight = true;
     if (window.dtOpenNextPendingReport()) return;
 
@@ -2079,6 +2123,7 @@
           markBasketReady(basket, 'run_state');
         }
         if (run.state === 'RUNNING') {
+          markSessionBasketStarted(basket);
           setStartBtnPhase(basket, 'running');
           var container = document.getElementById('basket' + basket + '-container');
           if (container && !container.querySelector('.basket-active-ring')) {
@@ -2143,6 +2188,7 @@
       DT.running[basket] = true;
       DT.heaterManual[basket] = false;
       DT.heaterOn[basket] = true;
+      markSessionBasketStarted(basket);
       setStartBtnPhase(basket, 'running');
       updateHeaterIndicators();
       toast('Test started', 'success');
