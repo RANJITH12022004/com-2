@@ -1753,7 +1753,7 @@
     return (DT.btnPhase[other] || 'idle') === 'running';
   }
 
-  /** True when the UI is already locked on a pending approval preview. */
+  /** True when a pending approval is on screen or a session report open is in flight. */
   function isViewingPendingApproval() {
     try {
       if (typeof isReportPreviewNavigationLocked === 'function' &&
@@ -1762,8 +1762,16 @@
       }
     } catch (e) {}
     try {
-      if (window._reportApprovalGate && window._reportApprovalGate.reportId != null) return true;
+      if (window._reportApprovalGate && window._reportApprovalGate.reportId != null) {
+        // Gate alone only counts while the open preview is still pending approval.
+        if (typeof isReportPendingApproval === 'function' &&
+            isReportPendingApproval(window._lastReportPreview)) {
+          return true;
+        }
+      }
     } catch (e2) {}
+    // openReportPreview is async — keep the single-flight lock until Approve / Approve later.
+    if (DT.pendingReportOpenInFlight) return true;
     return false;
   }
 
@@ -1852,8 +1860,6 @@
   function openPendingTestReport(res, opts) {
     opts = opts || {};
     var basket = basketFromResponse(res, opts.basket);
-    var siblingActive = siblingBasketStillActive(basket);
-    var viewingPending = isViewingPendingApproval();
     var aborted = !!opts.aborted;
     var rid = reportIdFromResponse(res);
 
@@ -1877,27 +1883,13 @@
       return;
     }
 
-    // Always queue so the second beaker is not lost when the first approval is already open.
+    // Always enqueue this session finish first so the sibling is never lost.
     if (rid != null) {
       enqueuePendingReport(rid, basket);
     }
 
-    if (siblingActive) {
-      if (rid != null) {
-        toast(
-          'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
-            ' — report opens when the other running test finishes',
-          'info'
-        );
-      }
-      return;
-    }
-
-    // Stale single-flight lock (e.g. after prior approval) must not block this session popup.
-    if (DT.pendingReportOpenInFlight && !viewingPending) {
-      DT.pendingReportOpenInFlight = false;
-    }
-    if (viewingPending || DT.pendingReportOpenInFlight) {
+    var viewingPending = isViewingPendingApproval();
+    if (viewingPending) {
       if (rid != null) {
         toast(
           'Basket ' + basket + (aborted ? ' aborted' : ' complete') +
@@ -1909,7 +1901,7 @@
     }
 
     if (!(DT.pendingReportQueue && DT.pendingReportQueue.length)) {
-      if (!viewingPending) go('home');
+      go('home');
       if (typeof loadReports === 'function') {
         try { loadReports(); } catch (e2) {}
       }
@@ -1920,11 +1912,13 @@
       toast('Basket ' + basket + ' aborted — report pending approval', 'info');
     }
 
+    // Open the earliest unfinished session report (FIFO). Sibling may still be running —
+    // that must not block showing the first finished beaker's report.
     DT.pendingReportOpenInFlight = true;
     if (window.dtOpenNextPendingReport()) return;
 
     DT.pendingReportOpenInFlight = false;
-    if (!isViewingPendingApproval()) go('home');
+    go('home');
     if (typeof loadReports === 'function') {
       try { loadReports(); } catch (e3) {}
     }

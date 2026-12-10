@@ -1330,20 +1330,25 @@ function openNextDtPendingReportAfterApproval(approvedId) {
         if (typeof dtOpenNextPendingReport !== 'function') return false;
         try { return !!dtOpenNextPendingReport(); } catch (e) { return false; }
     }
-    if (approvedId != null) {
-        var handleKey = String(approvedId);
-        if (_dtPostApprovalHandledIds[handleKey]) return true;
-        _dtPostApprovalHandledIds[handleKey] = Date.now();
-    }
-
     function saveApprovedPdf() {
         if (approvedId != null) {
             try { _saveReportPdfSilent(approvedId); } catch (e0) {}
         }
     }
+    var handleKey = approvedId != null ? String(approvedId) : '';
+    var alreadyHandled = !!(handleKey && _dtPostApprovalHandledIds[handleKey]);
+    if (handleKey && !alreadyHandled) {
+        _dtPostApprovalHandledIds[handleKey] = Date.now();
+    }
 
+    // Always drain this session's FIFO queue (even on duplicate poll/submit unlock).
     if (typeof dtHasPendingReports === 'function' && dtHasPendingReports() && tryOpen()) {
         showAppModal('Report approved. Opening the next report for approval.', 'Report');
+        saveApprovedPdf();
+        return true;
+    }
+
+    if (alreadyHandled) {
         saveApprovedPdf();
         return true;
     }
