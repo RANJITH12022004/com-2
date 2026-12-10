@@ -1488,6 +1488,24 @@ def _report_approval_internal_key(report_type: str) -> str:
 def _resolve_report_type_for_approval_verify(payload) -> str:
     """Resolve report type from approval-verify payload (reportId preferred)."""
     payload = payload or {}
+
+    def _norm_report_type(report) -> str:
+        if not report:
+            return "test"
+        rtype = str(report.get("type") or "test").strip().lower() or "test"
+        if rtype == "calibration":
+            return "calibration"
+        if rtype == "validation":
+            td = report.get("testData") if isinstance(report.get("testData"), dict) else {}
+            sub = str(
+                report.get("validationSubtype")
+                or (td.get("validationSubtype") if isinstance(td, dict) else "")
+                or ""
+            ).strip().lower()
+            if sub == "calibration":
+                return "calibration"
+        return rtype
+
     report_id = payload.get("reportId")
     if report_id is None:
         report_id = payload.get("report_id")
@@ -1495,7 +1513,7 @@ def _resolve_report_type_for_approval_verify(payload) -> str:
         try:
             report = data_service.get_report(int(report_id))
             if report:
-                return str(report.get("type") or "test").strip().lower() or "test"
+                return _norm_report_type(report)
         except (TypeError, ValueError):
             pass
     report_type = payload.get("reportType")
@@ -1532,12 +1550,15 @@ def _approval_verifier_eligible_for_user_admin(verifier: dict) -> bool:
 
 
 def _approval_verifier_eligible_for_calibration(verifier: dict) -> bool:
-    """Calibration e-sign: verifier must have calibration-menu permission (Factory bypass)."""
+    """Calibration e-sign: calibration access OR calibration report approval (Factory bypass)."""
     vm = _approval_verifier_member(verifier)
     role = str(vm.get("role") or "").strip().lower()
     if role == "factory":
         return True
-    return rbac_service.member_has_internal(vm, "calibration-menu")
+    return (
+        rbac_service.member_has_internal(vm, "calibration-menu")
+        or rbac_service.member_has_internal(vm, "calibration-report-approve")
+    )
 
 
 def _utc_now_iso():
@@ -2329,7 +2350,10 @@ def _consume_approval_verify_token(expected_purpose):
         if not _verifier_payload_has_internal(payload, "export-approve"):
             return None, "Verifier does not have export approval permission."
     elif exp == "calibration":
-        if not _verifier_payload_has_internal(payload, "calibration-menu"):
+        if not (
+            _verifier_payload_has_internal(payload, "calibration-menu")
+            or _verifier_payload_has_internal(payload, "calibration-report-approve")
+        ):
             return None, "Verifier does not have calibration permission."
     else:
         return None, "Invalid approval purpose."

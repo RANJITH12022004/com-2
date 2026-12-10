@@ -1,3 +1,30 @@
+
+function onFactoryInstallationDateDisplayInput() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var raw = String(disp.value || '').trim();
+    var m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (!m) return;
+    var dd = String(m[1]).padStart(2, '0');
+    var mm = String(m[2]).padStart(2, '0');
+    var yyyy = m[3];
+    iso.value = yyyy + '-' + mm + '-' + dd;
+}
+
+function syncFactoryInstallationDateDisplayFromIso() {
+    var disp = document.getElementById('factory-installation-date-display');
+    var iso = document.getElementById('factory-installation-date');
+    if (!disp || !iso) return;
+    var v = String(iso.value || '').trim();
+    var m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) {
+        if (!v) disp.value = '';
+        return;
+    }
+    disp.value = m[3] + '/' + m[2] + '/' + m[1];
+}
+
 /* _retryExportAfterVerifyFailedMarker */
 // Tablet Disintegration Tester (DT-CFR) - navigation + API
 document.addEventListener('wheel', function (e) { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
@@ -2886,16 +2913,26 @@ function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
     if (titleEl) titleEl.textContent = 'Set Temporary Password';
     if (subEl) {
         subEl.textContent = (opts.context === 'enable')
-            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
-            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+            ? 'Set a temporary password to enable this profile. The user must change it on next login.'
+            : 'Set a temporary password to unlock this profile. The user must change it on next login.';
     }
-    if (oldWrap) oldWrap.style.display = 'none';
+    if (oldWrap) {
+        oldWrap.style.display = 'none';
+        oldWrap.setAttribute('hidden', 'hidden');
+        oldWrap.setAttribute('aria-hidden', 'true');
+    }
     if (cancelBtn) {
         cancelBtn.style.display = '';
         cancelBtn.setAttribute('onclick', 'cancelAdminUnlockPasswordReset()');
     }
     if (typeof goToPage === 'function') goToPage('password-expired-reset');
     setTimeout(function () {
+        var wrap = document.getElementById('expired-reset-old-password-wrap');
+        if (wrap) {
+            wrap.style.display = 'none';
+            wrap.setAttribute('hidden', 'hidden');
+            wrap.setAttribute('aria-hidden', 'true');
+        }
         var userEl = document.getElementById('expired-reset-username');
         var oldEl = document.getElementById('expired-reset-old-password');
         var newEl = document.getElementById('expired-reset-new-password');
@@ -2912,7 +2949,11 @@ function cancelAdminUnlockPasswordReset() {
     var mid = window._adminUnlockMemberId;
     var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (oldWrap) oldWrap.style.display = '';
+    if (oldWrap) {
+        oldWrap.style.display = '';
+        oldWrap.removeAttribute('hidden');
+        oldWrap.removeAttribute('aria-hidden');
+    }
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
     if (cancelBtn) {
         cancelBtn.style.display = 'none';
@@ -2922,6 +2963,7 @@ function cancelAdminUnlockPasswordReset() {
     window._adminUnlockMemberId = null;
     window._adminTempPasswordRestoreStatus = null;
     window._adminTempPasswordContext = null;
+    // Profile was never unlocked/enabled without a temp password. Keep restoreStatus.
     if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
         apiRequest(API_BASE + '/api/data/members/' + mid, {
             method: 'PUT',
@@ -3563,6 +3605,7 @@ function runBiometricVerifyWithRetry(opts) {
                 body: (function () {
                     var body = { method: 'biometric', purpose: purpose };
                     if (opts.reportId != null) body.reportId = opts.reportId;
+                    if (opts.reportType) body.reportType = opts.reportType;
                     return body;
                 })()
             }).then(function (data) {
@@ -5891,24 +5934,12 @@ function unlockMember(id) {
             if (rows[ui] && Number(rows[ui].id) === Number(id)) { member = rows[ui]; break; }
         }
         var username = member ? String(member.username || member.name || '').trim() : '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (window.currentUser && window.currentUser.role) headers['X-User-Role'] = window.currentUser.role;
-        fetch((API_BASE || '') + '/api/data/members/' + id + '/unlock', { method: 'POST', headers: headers })
-            .then(function (r) { return r.json().catch(function () { return {}; }).then(function (b) { return { ok: r.ok, status: r.status, body: b }; }); })
-            .then(function (res) {
-                if (!res.ok) throw new Error((res.body && res.body.error) ? res.body.error : ('HTTP ' + res.status));
-                loadMembersAndRender();
-                var unlocked = (res.body && res.body.member) ? res.body.member : null;
-                if (unlocked && unlocked.username) username = unlocked.username;
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'locked', context: 'unlock' });
-                } else {
-                    showAppModal('Account unlocked. Set a temporary password for this user.', 'Unlock');
-                }
-            })
-            .catch(function (err) {
-                showAppModal('Failed to unlock: ' + (err && err.message ? err.message : 'Unknown error'), 'Unlock');
-            });
+        // Stay locked until a temporary password is set. Back/cancel must not unlock.
+        if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+            showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'locked', context: 'unlock' });
+        } else {
+            showAppModal('Set a temporary password to unlock this account.', 'Unlock');
+        }
     });
 }
 
@@ -6265,16 +6296,13 @@ function enableMember(id) {
         var role = member ? (member.role || '') : '';
         var bioOn = (typeof biometricEnabledSetting === 'undefined') ? true : !!biometricEnabledSetting;
         if (!bioOn) {
-            return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
-                if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
-                } else {
-                    show('Account enabled. Set a temporary password for this user.', 'Enable');
-                }
-            }).catch(function (err) {
-                show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
-            });
+            // Stay disabled until a temporary password is set. Back/cancel must not enable.
+            if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
+            } else {
+                show('Set a temporary password to enable this account.', 'Enable');
+            }
+            return;
         }
         _pendingEnableMemberDraft = { memberId: id, username: username, name: name, role: role };
         window._pendingEnableMemberDraft = _pendingEnableMemberDraft;
@@ -7527,9 +7555,14 @@ function verifyReportApproverInline(method) {
     method = method === 'biometric' ? 'biometric' : 'credentials';
     clearReportApproveVerifyError();
     if (method === 'biometric') {
+        var previewType = '';
+        try {
+            previewType = String((window._lastReportPreview || {}).type || '').trim().toLowerCase();
+        } catch (e) { previewType = ''; }
         return runBiometricVerifyWithRetry({
             purpose: 'report',
             reportId: currentReportId,
+            reportType: previewType || undefined,
             title: 'Verify Fingerprint',
             message: 'Place a Reviewer or Admin fingerprint on the scanner to approve this report.',
             failureHint: 'Place your finger on the scanner and tap Try again.'
@@ -7567,6 +7600,10 @@ function verifyReportApproverInline(method) {
             return Promise.resolve(null);
         }
     }
+    var reportTypeCred = '';
+    try {
+        reportTypeCred = String((window._lastReportPreview || {}).type || '').trim().toLowerCase();
+    } catch (e2) { reportTypeCred = ''; }
     return apiRequest(API_BASE + '/api/data/auth/approval-verify', {
         method: 'POST',
         body: {
@@ -7574,7 +7611,8 @@ function verifyReportApproverInline(method) {
             username: username,
             password: password,
             purpose: 'report',
-            reportId: currentReportId
+            reportId: currentReportId,
+            reportType: reportTypeCred || undefined
         }
     }).then(function (data) {
         if (!data || !data.ok || !data.token) {
@@ -11450,9 +11488,22 @@ function applyDateTime() {
 
 function openDatePicker(inputId) {
     var el = document.getElementById(inputId);
-    if (el) {
-        el.focus();
-        try { el.showPicker && el.showPicker(); } catch (e) {}
+    if (!el) return;
+    el.focus();
+    if (inputId === 'factory-installation-date') {
+        var once = function () {
+            el.removeEventListener('change', once);
+            if (typeof syncFactoryInstallationDateDisplayFromIso === 'function') {
+                syncFactoryInstallationDateDisplayFromIso();
+            }
+        };
+        el.addEventListener('change', once);
+    }
+    try {
+        if (el.showPicker) el.showPicker();
+        else el.click();
+    } catch (e) {
+        try { el.click(); } catch (e2) {}
     }
 }
 
@@ -11538,6 +11589,7 @@ function setFactorySettingsForm(settings) {
         else if (pair[1] === 'autoLogoutMinutes') el.value = String(val != null ? val : 0);
         else el.value = val || '';
     });
+    if (typeof syncFactoryInstallationDateDisplayFromIso === 'function') syncFactoryInstallationDateDisplayFromIso();
     var biometricEl = document.getElementById('factory-biometric-enabled');
     var biometricEnabled = normalizeBiometricEnabled(settings.biometricEnabled);
     if (biometricEl) biometricEl.value = biometricEnabled ? 'enabled' : 'disabled';

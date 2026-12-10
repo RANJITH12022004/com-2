@@ -2329,9 +2329,15 @@
                                     onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
                             </div>
                             <div class="form-group">
-                                <label>Installation Date</label>
-                                <div class="date-input-wrapper">
-                                    <input type="date" id="factory-installation-date" class="input-field">
+                                <label for="factory-installation-date-display">Installation Date <span class="field-format-hint">(dd/mm/yyyy)</span></label>
+                                <div class="date-input-wrapper factory-installation-date-wrap" style="position:relative;">
+                                    <input type="text" id="factory-installation-date-display" class="input-field"
+                                        placeholder="dd/mm/yyyy" inputmode="numeric" autocomplete="off"
+                                        oninput="if(typeof onFactoryInstallationDateDisplayInput==='function') onFactoryInstallationDateDisplayInput()"
+                                        onfocus="if(typeof openOSKForInput === 'function') openOSKForInput(this)">
+                                    <input type="date" id="factory-installation-date" class="factory-installation-date-iso"
+                                        style="position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;"
+                                        onchange="if(typeof syncFactoryInstallationDateDisplayFromIso==='function') syncFactoryInstallationDateDisplayFromIso()">
                                     <button type="button" class="date-picker-icon-btn" onclick="openDatePicker('factory-installation-date')" title="Open calendar" aria-label="Open calendar">
                                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                             <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
