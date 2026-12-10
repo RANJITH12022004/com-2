@@ -1329,6 +1329,10 @@ function openNextDtPendingReportAfterApproval(approvedId) {
     if (typeof dtClearPendingReportOpenLock === 'function') {
         try { dtClearPendingReportOpenLock(); } catch (eLock) {}
     }
+    // Re-seed from this session's other beaker finish (not all Unapproved on server).
+    if (typeof dtSeedSessionSiblingQueue === 'function') {
+        try { dtSeedSessionSiblingQueue(approvedId); } catch (eSeed) {}
+    }
     function tryOpen() {
         if (typeof dtOpenNextPendingReport !== 'function') return false;
         try { return !!dtOpenNextPendingReport(); } catch (e) { return false; }
@@ -1345,7 +1349,8 @@ function openNextDtPendingReportAfterApproval(approvedId) {
     }
 
     // Always drain this session's FIFO queue (even on duplicate poll/submit unlock).
-    if (typeof dtHasPendingReports === 'function' && dtHasPendingReports() && tryOpen()) {
+    var hasNext = (typeof dtHasPendingReports === 'function') ? dtHasPendingReports() : false;
+    if (hasNext && tryOpen()) {
         showAppModal('Report approved. Opening the next report for approval.', 'Report');
         saveApprovedPdf();
         return true;
@@ -1356,11 +1361,10 @@ function openNextDtPendingReportAfterApproval(approvedId) {
         return true;
     }
 
-    // Client queue empty — do NOT rehydrate from all Unapproved reports on the server.
-    // Only this session's basket finishes (DT.pendingReportQueue) should auto-chain.
+    // No sibling left in this session — show approved report unlocked (do not re-gate).
     showAppModal('Report approved.', 'Report');
     if (approvedId != null && typeof openReportPreview === 'function') {
-        openReportPreview(approvedId, { setGate: true });
+        openReportPreview(approvedId, { setGate: false });
     }
     saveApprovedPdf();
     return true;
@@ -1589,6 +1593,9 @@ function deferReportApprovalLater() {
     }
     if (typeof dtClearPendingReportOpenLock === 'function') {
         try { dtClearPendingReportOpenLock(); } catch (eLock) {}
+    }
+    if (typeof dtSeedSessionSiblingQueue === 'function') {
+        try { dtSeedSessionSiblingQueue(rid); } catch (eSeed) {}
     }
     function tryOpenNext() {
         if (typeof dtOpenNextPendingReport !== 'function') return false;

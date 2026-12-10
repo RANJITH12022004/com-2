@@ -53,6 +53,8 @@
     pendingReportFinishSeqByBasket: {},
     /** reportId -> finish sequence number. */
     pendingReportSeqById: {},
+    /** basket -> reportId for this dual-beaker session (survives until approve/defer). */
+    sessionPendingByBasket: {},
   };
 
   // Declared early so nav-lock helpers can close over them (assigned in validation section).
@@ -655,6 +657,7 @@
     DT.pendingReportFinishSeq = 0;
     DT.pendingReportFinishSeqByBasket = {};
     DT.pendingReportSeqById = {};
+    DT.sessionPendingByBasket = {};
     try { clearValAwaitingSave(); } catch (e0) {}
     try { clearValSession(); } catch (e0b) {}
     try { window.pendingRecipeToLoad = null; } catch (e) {}
@@ -1827,6 +1830,8 @@
         if (basket === 1 || basket === 2) {
           DT.pendingReportBasketById = DT.pendingReportBasketById || {};
           DT.pendingReportBasketById[String(id)] = basket;
+          DT.sessionPendingByBasket = DT.sessionPendingByBasket || {};
+          DT.sessionPendingByBasket[basket] = id;
         }
         return;
       }
@@ -1845,13 +1850,34 @@
     if (basket === 1 || basket === 2) {
       DT.pendingReportBasketById = DT.pendingReportBasketById || {};
       DT.pendingReportBasketById[String(id)] = basket;
+      DT.sessionPendingByBasket = DT.sessionPendingByBasket || {};
+      DT.sessionPendingByBasket[basket] = id;
     }
   }
+
+  /** Re-seed FIFO from this session's basket finishes (exclude already-approved id). */
+  window.dtSeedSessionSiblingQueue = function (excludeId) {
+    var map = DT.sessionPendingByBasket || {};
+    var added = false;
+    [1, 2].forEach(function (b) {
+      var rid = map[b];
+      if (rid == null) return;
+      if (excludeId != null && String(rid) === String(excludeId)) return;
+      enqueuePendingReport(rid, b);
+      added = true;
+    });
+    return added;
+  };
 
   /** Remove a report from the session FIFO after approve / Approve later. */
   window.dtConsumePendingReport = function (reportId) {
     if (reportId == null) return;
     var basket = DT.pendingReportBasketById && DT.pendingReportBasketById[String(reportId)];
+    if (basket == null && DT.sessionPendingByBasket) {
+      [1, 2].forEach(function (b) {
+        if (String(DT.sessionPendingByBasket[b]) === String(reportId)) basket = b;
+      });
+    }
     DT.pendingReportQueue = (DT.pendingReportQueue || []).filter(function (id) {
       return String(id) !== String(reportId);
     });
@@ -1870,6 +1896,11 @@
         delete DT.pendingReportFinishSeqByBasket[basket];
       }
     } catch (eBasket) {}
+    try {
+      if ((basket === 1 || basket === 2) && DT.sessionPendingByBasket) {
+        delete DT.sessionPendingByBasket[basket];
+      }
+    } catch (eSess) {}
   };
 
   /**
@@ -1955,27 +1986,28 @@
     var rid = reportIdFromResponse(res);
     notePendingReportFinish(basket);
 
-    // One-shot re-fetch when terminal finish arrives before savedReport is attached.
+    // Re-fetch when terminal finish arrives before savedReport is attached.
     // Hold an awaiting flag so the sibling finish cannot open out of FIFO order.
-    if (rid == null && !opts._retriedMissingId && (basket === 1 || basket === 2)) {
+    var missTries = opts._missingIdTries || 0;
+    if (rid == null && missTries < 5 && (basket === 1 || basket === 2)) {
       setAwaitingSavedReportId(basket, true);
-      api('/api/data/dt/runs/' + basket)
-        .then(function (res2) {
-          setAwaitingSavedReportId(basket, false);
-          openPendingTestReport(res2 || {}, {
-            aborted: aborted,
-            basket: basket,
-            _retriedMissingId: true,
+      setTimeout(function () {
+        api('/api/data/dt/runs/' + basket)
+          .then(function (res2) {
+            openPendingTestReport(res2 || {}, {
+              aborted: aborted,
+              basket: basket,
+              _missingIdTries: missTries + 1,
+            });
+          })
+          .catch(function () {
+            openPendingTestReport(res || {}, {
+              aborted: aborted,
+              basket: basket,
+              _missingIdTries: missTries + 1,
+            });
           });
-        })
-        .catch(function () {
-          setAwaitingSavedReportId(basket, false);
-          openPendingTestReport(res || {}, {
-            aborted: aborted,
-            basket: basket,
-            _retriedMissingId: true,
-          });
-        });
+      }, 250 * (missTries + 1));
       return;
     }
     setAwaitingSavedReportId(basket, false);
