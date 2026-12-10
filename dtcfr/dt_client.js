@@ -43,6 +43,16 @@
     pendingReportBasketById: {},
     /** Single-flight lock: true while a gated approval open is in progress / on screen. */
     pendingReportOpenInFlight: false,
+    /** Report id currently shown from the session FIFO (kept until approve/defer). */
+    pendingReportShowingId: null,
+    /** basket -> true while waiting for savedReport id after a terminal finish. */
+    pendingReportAwaitingIdByBasket: { 1: false, 2: false },
+    /** Monotonic finish order so late savedReport ids keep FIFO position. */
+    pendingReportFinishSeq: 0,
+    /** basket -> finish sequence number. */
+    pendingReportFinishSeqByBasket: {},
+    /** reportId -> finish sequence number. */
+    pendingReportSeqById: {},
   };
 
   // Declared early so nav-lock helpers can close over them (assigned in validation section).
@@ -640,6 +650,11 @@
     DT.pendingReportQueue = [];
     DT.pendingReportBasketById = {};
     DT.pendingReportOpenInFlight = false;
+    DT.pendingReportShowingId = null;
+    DT.pendingReportAwaitingIdByBasket = { 1: false, 2: false };
+    DT.pendingReportFinishSeq = 0;
+    DT.pendingReportFinishSeqByBasket = {};
+    DT.pendingReportSeqById = {};
     try { clearValAwaitingSave(); } catch (e0) {}
     try { clearValSession(); } catch (e0b) {}
     try { window.pendingRecipeToLoad = null; } catch (e) {}
@@ -1753,6 +1768,19 @@
     return (DT.btnPhase[other] || 'idle') === 'running';
   }
 
+  function siblingAwaitingSavedReportId(basket) {
+    var other = basket === 2 ? 1 : 2;
+    var map = DT.pendingReportAwaitingIdByBasket || {};
+    return !!map[other];
+  }
+
+  function setAwaitingSavedReportId(basket, waiting) {
+    DT.pendingReportAwaitingIdByBasket = DT.pendingReportAwaitingIdByBasket || { 1: false, 2: false };
+    if (basket === 1 || basket === 2) {
+      DT.pendingReportAwaitingIdByBasket[basket] = !!waiting;
+    }
+  }
+
   /** True when a pending approval is on screen or a session report open is in flight. */
   function isViewingPendingApproval() {
     try {
@@ -1772,13 +1800,28 @@
     } catch (e2) {}
     // openReportPreview is async — keep the single-flight lock until Approve / Approve later.
     if (DT.pendingReportOpenInFlight) return true;
+    if (DT.pendingReportShowingId != null) return true;
     return false;
+  }
+
+  function notePendingReportFinish(basket) {
+    if (basket !== 1 && basket !== 2) return 0;
+    DT.pendingReportFinishSeqByBasket = DT.pendingReportFinishSeqByBasket || {};
+    if (DT.pendingReportFinishSeqByBasket[basket] != null) {
+      return DT.pendingReportFinishSeqByBasket[basket];
+    }
+    DT.pendingReportFinishSeq = (DT.pendingReportFinishSeq || 0) + 1;
+    DT.pendingReportFinishSeqByBasket[basket] = DT.pendingReportFinishSeq;
+    return DT.pendingReportFinishSeq;
   }
 
   function enqueuePendingReport(reportId, basket) {
     if (reportId == null) return;
     DT.pendingReportQueue = DT.pendingReportQueue || [];
+    DT.pendingReportSeqById = DT.pendingReportSeqById || {};
     var id = reportId;
+    var seq = notePendingReportFinish(basket);
+    if (seq) DT.pendingReportSeqById[String(id)] = seq;
     for (var i = 0; i < DT.pendingReportQueue.length; i++) {
       if (String(DT.pendingReportQueue[i]) === String(id)) {
         if (basket === 1 || basket === 2) {
@@ -1788,29 +1831,67 @@
         return;
       }
     }
-    DT.pendingReportQueue.push(id);
+    // Insert by finish sequence so a late-arriving savedReport id keeps FIFO order.
+    var insertAt = DT.pendingReportQueue.length;
+    for (var j = 0; j < DT.pendingReportQueue.length; j++) {
+      var otherId = DT.pendingReportQueue[j];
+      var otherSeq = DT.pendingReportSeqById[String(otherId)];
+      if (otherSeq != null && seq && seq < otherSeq) {
+        insertAt = j;
+        break;
+      }
+    }
+    DT.pendingReportQueue.splice(insertAt, 0, id);
     if (basket === 1 || basket === 2) {
       DT.pendingReportBasketById = DT.pendingReportBasketById || {};
       DT.pendingReportBasketById[String(id)] = basket;
     }
   }
 
+  /** Remove a report from the session FIFO after approve / Approve later. */
+  window.dtConsumePendingReport = function (reportId) {
+    if (reportId == null) return;
+    var basket = DT.pendingReportBasketById && DT.pendingReportBasketById[String(reportId)];
+    DT.pendingReportQueue = (DT.pendingReportQueue || []).filter(function (id) {
+      return String(id) !== String(reportId);
+    });
+    if (DT.pendingReportShowingId != null &&
+        String(DT.pendingReportShowingId) === String(reportId)) {
+      DT.pendingReportShowingId = null;
+    }
+    try {
+      if (DT.pendingReportBasketById) delete DT.pendingReportBasketById[String(reportId)];
+    } catch (eDel) {}
+    try {
+      if (DT.pendingReportSeqById) delete DT.pendingReportSeqById[String(reportId)];
+    } catch (eSeq) {}
+    try {
+      if ((basket === 1 || basket === 2) && DT.pendingReportFinishSeqByBasket) {
+        delete DT.pendingReportFinishSeqByBasket[basket];
+      }
+    } catch (eBasket) {}
+  };
+
   /**
    * Open the next queued pending report for approval (FIFO).
+   * Ids stay in the queue until Approve / Approve later consumes them, so a
+   * later finish cannot erase an earlier unfinished report from the chain.
    * On success leaves pendingReportOpenInFlight true until Approve / Approve later clears it.
    */
   window.dtOpenNextPendingReport = function () {
     DT.pendingReportQueue = DT.pendingReportQueue || [];
-    while (DT.pendingReportQueue.length) {
-      var rid = DT.pendingReportQueue.shift();
+    var showing = DT.pendingReportShowingId;
+    for (var i = 0; i < DT.pendingReportQueue.length; i++) {
+      var rid = DT.pendingReportQueue[i];
       if (rid == null) continue;
+      if (showing != null && String(showing) === String(rid)) continue;
       if (typeof openReportPreview === 'function') {
         try {
           openReportPreview(rid, { setGate: true });
+          DT.pendingReportShowingId = rid;
           var b = DT.pendingReportBasketById && DT.pendingReportBasketById[String(rid)];
           if (b === 1 || b === 2) {
             api('/api/data/dt/runs/' + b + '/saved-report/ack', { method: 'POST', body: {} }).catch(function () {});
-            try { delete DT.pendingReportBasketById[String(rid)]; } catch (eDel) {}
           }
           DT.pendingReportOpenInFlight = true;
           return true;
@@ -1822,7 +1903,16 @@
   };
 
   window.dtHasPendingReports = function () {
-    return !!(DT.pendingReportQueue && DT.pendingReportQueue.length);
+    var q = DT.pendingReportQueue || [];
+    if (!q.length) return false;
+    // True when another queued id still needs to be shown after the current one.
+    var showing = DT.pendingReportShowingId;
+    for (var i = 0; i < q.length; i++) {
+      if (q[i] == null) continue;
+      if (showing != null && String(showing) === String(q[i])) continue;
+      return true;
+    }
+    return false;
   };
 
   /** Clear single-flight lock so Approve / Approve later can open the next queued report. */
@@ -1856,17 +1946,22 @@
    * After a basket finishes: enqueue its report, then open at most one gated preview
    * via the shared FIFO opener. Never open "this" id directly — that races when both
    * baskets finish in the same poll window and drops the sibling from the queue.
+   * Do not wait for the sibling basket to finish — first finished opens first.
    */
   function openPendingTestReport(res, opts) {
     opts = opts || {};
     var basket = basketFromResponse(res, opts.basket);
     var aborted = !!opts.aborted;
     var rid = reportIdFromResponse(res);
+    notePendingReportFinish(basket);
 
     // One-shot re-fetch when terminal finish arrives before savedReport is attached.
+    // Hold an awaiting flag so the sibling finish cannot open out of FIFO order.
     if (rid == null && !opts._retriedMissingId && (basket === 1 || basket === 2)) {
+      setAwaitingSavedReportId(basket, true);
       api('/api/data/dt/runs/' + basket)
         .then(function (res2) {
+          setAwaitingSavedReportId(basket, false);
           openPendingTestReport(res2 || {}, {
             aborted: aborted,
             basket: basket,
@@ -1874,6 +1969,7 @@
           });
         })
         .catch(function () {
+          setAwaitingSavedReportId(basket, false);
           openPendingTestReport(res || {}, {
             aborted: aborted,
             basket: basket,
@@ -1882,6 +1978,7 @@
         });
       return;
     }
+    setAwaitingSavedReportId(basket, false);
 
     // Always enqueue this session finish first so the sibling is never lost.
     if (rid != null) {
@@ -1889,7 +1986,8 @@
     }
 
     var viewingPending = isViewingPendingApproval();
-    if (viewingPending) {
+    var siblingAwaiting = siblingAwaitingSavedReportId(basket);
+    if (viewingPending || siblingAwaiting) {
       if (rid != null) {
         toast(
           'Basket ' + basket + (aborted ? ' aborted' : ' complete') +

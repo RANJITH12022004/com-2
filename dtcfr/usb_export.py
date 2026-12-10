@@ -67,7 +67,13 @@ def _run(cmd: List[str], timeout: float = 10.0) -> Tuple[int, str, str]:
 def _lsblk_tree() -> List[Dict[str, Any]]:
     """Flat list of all block devices (lsblk -J flattened)."""
     rc, out, err = _run(
-        ["lsblk", "-J", "-b", "-o", "PATH,NAME,TYPE,RM,SIZE,MOUNTPOINT,FSTYPE,LABEL,UUID,PKNAME"]
+        [
+            "lsblk",
+            "-J",
+            "-b",
+            "-o",
+            "PATH,NAME,TYPE,RM,SIZE,MOUNTPOINT,FSTYPE,LABEL,UUID,PKNAME,PARTTYPENAME,PARTLABEL",
+        ]
     )
     if rc != 0 or not out.strip():
         logger.warning("usb_export: lsblk failed rc=%s err=%s", rc, err.strip()[:200])
@@ -155,9 +161,24 @@ def _internal_uuids(env: Optional[Dict[str, str]] = None) -> Set[str]:
 
 _SKIP_FS = frozenset({"", "swap", "linux_raid_member", "crypto_luks", "lvm2_member"})
 _EXPORT_FS = frozenset({
-    "vfat", "fat", "fat32", "exfat", "ntfs", "ntfs3",
+    "vfat", "fat", "fat12", "fat16", "fat32", "exfat", "ntfs", "ntfs3", "msdos",
     "ext2", "ext3", "ext4", "btrfs", "xfs",
 })
+_BOOT_FS = frozenset({"iso9660", "udf", "squashfs", "iso"})
+_BOOT_LABEL_EXACT = frozenset({
+    "rufus",
+    "rufus boot",
+    "rufus_boot",
+    "uefi_ntfs",
+    "uefi:ntfs",
+    "esp",
+    "efi",
+    "boot",
+    "bootfs",
+    "biosboot",
+    "system",
+})
+_MIN_EXPORT_BYTES = 64 * 1024 * 1024  # ignore tiny ESP / Rufus crumbs
 
 
 def _is_node_internal(node: Dict[str, Any], root_pk: Optional[str], internal_uuids: Set[str]) -> bool:
@@ -211,6 +232,68 @@ def _node_has_fs_children(node: Dict[str, Any], flat: List[Dict[str, Any]]) -> b
     return False
 
 
+def _normalized_label(node: Dict[str, Any]) -> str:
+    return (node.get("label") or "").strip().lower()
+
+
+def _is_boot_or_installer_partition(node: Dict[str, Any], has_siblings: bool) -> bool:
+    """Hide Rufus/ESP/ISO boot slices; operators only pick a data pendrive."""
+    label = _normalized_label(node)
+    partlabel = (node.get("partlabel") or "").strip().lower()
+    parttype = (node.get("parttypename") or "").strip().lower()
+    fstype = (node.get("fstype") or node.get("fs_type") or "").strip().lower()
+    try:
+        size_bytes = int(node.get("size") or node.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        size_bytes = 0
+    combined = " ".join((label, partlabel))
+    if fstype in _BOOT_FS:
+        return True
+    if "rufus" in combined or "uefi_ntfs" in combined or "uefi:ntfs" in combined:
+        return True
+    if label in _BOOT_LABEL_EXACT or partlabel in _BOOT_LABEL_EXACT:
+        return True
+    if label.startswith("cccoma") or "x64fre" in label or "winpe" in label:
+        return True
+    if "efi" in parttype or "bios boot" in parttype or parttype == "microsoft reserved":
+        return True
+    # Tiny FAT sibling (typical Rufus UEFI:NTFS / ESP, often /dev/sdb2).
+    if has_siblings and fstype in ("vfat", "fat", "fat12", "fat16", "fat32", "msdos"):
+        if 0 < size_bytes <= 128 * 1024 * 1024:
+            return True
+    if 0 < size_bytes < _MIN_EXPORT_BYTES and fstype in (
+        "vfat", "fat", "fat12", "fat16", "fat32", "msdos"
+    ):
+        return True
+    return False
+
+
+def _disk_looks_like_installer(parts: List[Dict[str, Any]]) -> bool:
+    """True when the stick is Rufus/Windows ISO media, not a data pendrive."""
+    for node in parts:
+        label = _normalized_label(node)
+        partlabel = (node.get("partlabel") or "").strip().lower()
+        combined = " ".join((label, partlabel))
+        if "rufus" in combined:
+            return True
+        if label in _BOOT_LABEL_EXACT or partlabel in _BOOT_LABEL_EXACT:
+            # ESP alone is not enough; Rufus always pairs with installer payload.
+            if "esp" in (label, partlabel) or "efi" in (label, partlabel):
+                # If another partition looks like Windows install media, treat disk as installer.
+                for other in parts:
+                    ol = _normalized_label(other)
+                    if ol.startswith("cccoma") or "x64fre" in ol or "winpe" in ol:
+                        return True
+            else:
+                return True
+        if label.startswith("cccoma") or "x64fre" in label or "winpe" in label:
+            return True
+        fstype = (node.get("fstype") or "").strip().lower()
+        if fstype in _BOOT_FS:
+            return True
+    return False
+
+
 def _pendrive_entry(node: Dict[str, Any]) -> Dict[str, Any]:
     path = node.get("path") or ""
     size_bytes_raw = node.get("size") or 0
@@ -242,11 +325,12 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         no child partitions with a filesystem (e.g. /dev/sdb formatted as VFAT)
 
     Never lists both a parent disk and its partitions.
+    Hides OS/internal USB and Rufus/ESP/ISO installer media (e.g. RUFUS_BOOT).
     """
     flat = _lsblk_tree()
     root_pk = _root_pkname()
     internal_uuids = _internal_uuids()
-    out: List[Dict[str, Any]] = []
+    candidates: List[Dict[str, Any]] = []
     parent_names_with_parts: Set[str] = set()
 
     # Pass 1: partitions
@@ -262,12 +346,19 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         fs_type = (node.get("fstype") or "").strip().lower()
         if not fs_type or fs_type in _SKIP_FS:
             continue
-        if not _usable_fs(fs_type):
+        if fs_type not in _EXPORT_FS and not _usable_fs(fs_type):
+            continue
+        if fs_type in _BOOT_FS:
             continue
         pk = (node.get("pkname") or "").strip()
         if pk:
             parent_names_with_parts.add(pk)
-        out.append(_pendrive_entry(node))
+        entry = _pendrive_entry(node)
+        entry["partlabel"] = (node.get("partlabel") or "").strip()
+        entry["parttypename"] = (node.get("parttypename") or "").strip()
+        entry["fstype"] = fs_type
+        entry["pkname"] = pk
+        candidates.append(entry)
 
     # Pass 2: whole-disk FS with no usable child partitions (superfloppy)
     for node in flat:
@@ -285,11 +376,50 @@ def list_external_pendrives() -> List[Dict[str, Any]]:
         if _is_node_internal(node, root_pk, internal_uuids):
             continue
         fs_type = (node.get("fstype") or "").strip().lower()
-        if not fs_type or fs_type in _SKIP_FS:
+        if not fs_type or fs_type in _SKIP_FS or fs_type in _BOOT_FS:
             continue
-        out.append(_pendrive_entry(node))
+        if fs_type not in _EXPORT_FS and not _usable_fs(fs_type):
+            continue
+        entry = _pendrive_entry(node)
+        entry["partlabel"] = (node.get("partlabel") or "").strip()
+        entry["parttypename"] = (node.get("parttypename") or "").strip()
+        entry["fstype"] = fs_type
+        entry["pkname"] = name
+        candidates.append(entry)
 
-    out.sort(key=lambda d: d.get("path") or "")
+    by_disk: Dict[str, List[Dict[str, Any]]] = {}
+    for item in candidates:
+        disk = item.get("pkname") or item.get("name") or item.get("path") or ""
+        by_disk.setdefault(str(disk), []).append(item)
+
+    out: List[Dict[str, Any]] = []
+    for parts in by_disk.values():
+        if _disk_looks_like_installer(parts):
+            continue
+        has_siblings = len(parts) > 1
+        for item in parts:
+            if _is_boot_or_installer_partition(item, has_siblings):
+                continue
+            out.append({
+                "path": item.get("path"),
+                "name": item.get("name"),
+                "label": item.get("label") or "",
+                "fs_type": item.get("fs_type") or item.get("fstype") or "",
+                "fs_uuid": item.get("fs_uuid") or "",
+                "size_bytes": item.get("size_bytes") or 0,
+                "size_human": item.get("size_human") or "0 B",
+                "removable": bool(item.get("removable")),
+                "mounted": bool(item.get("mounted")),
+                "mountpoint": item.get("mountpoint") or "",
+            })
+
+    # Prefer FAT/exFAT data sticks ahead of NTFS when the UI auto-picks.
+    def _sort_key(d: Dict[str, Any]):
+        fs = (d.get("fs_type") or "").lower()
+        prefer = 0 if fs in ("vfat", "fat", "fat12", "fat16", "fat32", "exfat", "msdos") else 1
+        return (prefer, d.get("path") or "")
+
+    out.sort(key=_sort_key)
     return out
 
 

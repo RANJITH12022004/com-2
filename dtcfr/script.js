@@ -1323,6 +1323,9 @@ var _dtPostApprovalHandledIds = {};
 
 /** After approving one dual-basket report, open the next pending approval immediately. */
 function openNextDtPendingReportAfterApproval(approvedId) {
+    if (typeof dtConsumePendingReport === 'function') {
+        try { dtConsumePendingReport(approvedId); } catch (eConsume) {}
+    }
     if (typeof dtClearPendingReportOpenLock === 'function') {
         try { dtClearPendingReportOpenLock(); } catch (eLock) {}
     }
@@ -1580,7 +1583,10 @@ function deferReportApprovalLater() {
         .catch(function () { /* local defer still applied */ });
 
     // Dual-beaker: open the next pending report for approval if one is queued.
-    // Clear single-flight lock so the sibling finish can open (session queue only).
+    // Consume the deferred id, then clear the single-flight lock (session queue only).
+    if (typeof dtConsumePendingReport === 'function') {
+        try { dtConsumePendingReport(rid); } catch (eConsume) {}
+    }
     if (typeof dtClearPendingReportOpenLock === 'function') {
         try { dtClearPendingReportOpenLock(); } catch (eLock) {}
     }

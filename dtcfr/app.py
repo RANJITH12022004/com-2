@@ -5767,9 +5767,17 @@ def export_audit_trails():
 
         export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, export_path)
         if err == "MULTIPLE_PENDRIVES":
+            try:
+                _log_audit_export_failure(cur, verifier, "Multiple pendrives detected. Choose one.")
+            except Exception:
+                app.logger.exception("Failed writing audit export failure for multiple pendrives")
             return jsonify({"success": False, "error": "Multiple pendrives detected. Choose one.", "devices": devices, "code": "MULTIPLE_PENDRIVES"}), 409
         if err:
-            return jsonify({"success": False, "error": err, "devices": devices}), 400
+            try:
+                _log_audit_export_failure(cur, verifier, err)
+            except Exception:
+                app.logger.exception("Failed writing audit export failure for resolve error")
+            return jsonify({"success": False, "error": _friendly_export_error(err), "devices": devices}), 400
         export_dir.mkdir(parents=True, exist_ok=True)
 
         entries = _prepare_audit_entries_for_display(audit_service.list_entries(filters))
@@ -5829,6 +5837,10 @@ def export_audit_trails():
             except Exception:
                 pass
         app.logger.exception("Error exporting audit trails")
+        try:
+            _log_audit_export_failure(data_service.get_current_user(), None, e)
+        except Exception:
+            app.logger.exception("Failed writing audit export failure for exception")
         return jsonify({"success": False, "error": _friendly_export_error(e)}), 500
 
 
@@ -6211,6 +6223,122 @@ def save_report_pdf(report_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+
+def _export_failure_audit_detail(reason) -> str:
+    """Prefer a clear operator-facing failure line for audit trails."""
+    raw = str(reason or "").strip()
+    if not raw:
+        return _friendly_export_error("export failed")
+    low = raw.lower()
+    if (
+        "cannot approve" in low
+        or "must be approved" in low
+        or "forbidden" in low
+        or "unauthorized" in low
+        or "no report" in low
+        or "format the pendrive" in low
+        or "no external pendrive" in low
+        or "no exportable" in low
+        or "multiple pendrives" in low
+        or "pendrive is full" in low
+        or "could not access the pendrive" in low
+        or "could not mount" in low
+        or "operator reported" in low
+        or "selected pendrive" in low
+    ):
+        return raw
+    return _friendly_export_error(raw)
+
+
+def _audit_report_ids_label(report_ids) -> str:
+    out = []
+    for rid in report_ids or []:
+        try:
+            out.append(str(int(rid)))
+        except (TypeError, ValueError):
+            continue
+    return ", ".join(out)
+
+
+def _log_reports_export_failure(cur, verifier, reason, report_ids=None, extra=None) -> None:
+    """Write a failed Reports export row to the audit trail (CFR)."""
+    cur = cur or data_service.get_current_user() or {}
+    detail = _export_failure_audit_detail(reason)
+    label = _audit_report_ids_label(report_ids)
+    if label:
+        detail = "{} | report ids: {}".format(detail, label)
+    raw = str(reason or "").strip()
+    fail_extra = dict(extra or {})
+    if label:
+        fail_extra["reportIds"] = label
+    if raw and raw not in detail:
+        fail_extra["rawError"] = raw[:500]
+    audit_time = _audit_time_fields()
+    try:
+        audit_service.log_structured_event(
+            user=cur.get("username") or cur.get("name"),
+            role=cur.get("role"),
+            action="Reports export failed",
+            details=detail,
+            event_type="export",
+            entity_type="export",
+            entity_name="Reports export",
+            outcome="failed",
+            reason=raw[:300] if raw else "",
+            extra=fail_extra or None,
+            timestamp_ms=audit_time.get("timestamp_ms"),
+            date_time=audit_time.get("date_time"),
+        )
+    except Exception:
+        try:
+            _audit(
+                cur.get("username") or cur.get("name"),
+                cur.get("role"),
+                "Reports export failed",
+                detail,
+            )
+        except Exception:
+            app.logger.exception("Failed writing reports export failure audit")
+
+
+def _log_audit_export_failure(cur, verifier, reason, extra=None) -> None:
+    """Write a failed Audit trail export row to the audit trail (CFR)."""
+    cur = cur or data_service.get_current_user() or {}
+    detail = _export_failure_audit_detail(reason)
+    raw = str(reason or "").strip()
+    if raw and raw not in detail:
+        detail = "{} | {}".format(detail, raw[:200])
+    fail_extra = dict(extra or {})
+    if raw and raw not in detail:
+        fail_extra["rawError"] = raw[:500]
+    audit_time = _audit_time_fields()
+    try:
+        audit_service.log_structured_event(
+            user=cur.get("username") or cur.get("name"),
+            role=cur.get("role"),
+            action="Audit trail export failed",
+            details=detail,
+            event_type="export",
+            entity_type="export",
+            entity_name="Audit trail export",
+            outcome="failed",
+            reason=raw[:300] if raw else "",
+            extra=fail_extra or None,
+            timestamp_ms=audit_time.get("timestamp_ms"),
+            date_time=audit_time.get("date_time"),
+        )
+    except Exception:
+        try:
+            _audit(
+                cur.get("username") or cur.get("name"),
+                cur.get("role"),
+                "Audit trail export failed",
+                detail,
+            )
+        except Exception:
+            app.logger.exception("Failed writing audit export failure audit")
+
+
 def _resolve_export_destination(device_path, requested_export_path):
     """Pick the destination directory on the external pendrive.
 
@@ -6314,6 +6442,11 @@ def export_reports():
             except (TypeError, ValueError):
                 continue
         if not report_ids:
+            cur = data_service.get_current_user()
+            try:
+                _log_reports_export_failure(cur, None, "No report IDs provided", report_ids=[])
+            except Exception:
+                app.logger.exception("Failed writing reports export failure for empty ids")
             return jsonify({"success": False, "error": "No report IDs provided"}), 400
         gate, verifier = _require_export_usb_and_verification_json()
         if gate is not None:
@@ -6348,9 +6481,19 @@ def export_reports():
 
         export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, requested_export_path)
         if err == "MULTIPLE_PENDRIVES":
+            try:
+                _log_reports_export_failure(
+                    cur, verifier, "Multiple pendrives detected. Choose one.", report_ids=report_ids
+                )
+            except Exception:
+                app.logger.exception("Failed writing reports export failure for multiple pendrives")
             return jsonify({"success": False, "error": "Multiple pendrives detected. Choose one.", "devices": devices, "code": "MULTIPLE_PENDRIVES"}), 409
         if err:
-            return jsonify({"success": False, "error": err, "devices": devices}), 400
+            try:
+                _log_reports_export_failure(cur, verifier, err, report_ids=report_ids)
+            except Exception:
+                app.logger.exception("Failed writing reports export failure for resolve error")
+            return jsonify({"success": False, "error": _friendly_export_error(err), "devices": devices}), 400
 
         for rid in report_ids:
             blocked = _check_report_approved_for_print_export(report_id=rid)
@@ -6427,6 +6570,15 @@ def export_reports():
             except Exception:
                 pass
         app.logger.exception("Error exporting reports")
+        try:
+            _log_reports_export_failure(
+                data_service.get_current_user(),
+                None,
+                e,
+                report_ids=locals().get("report_ids"),
+            )
+        except Exception:
+            app.logger.exception("Failed writing reports export failure for exception")
         return jsonify({"success": False, "error": _friendly_export_error(e)}), 500
 
 
@@ -6491,11 +6643,21 @@ def export_reports_stream():
 
             export_dir, err, devices, mounted_now = _resolve_export_destination(device_path, requested_export_path)
             if err == "MULTIPLE_PENDRIVES":
+                try:
+                    _log_reports_export_failure(
+                        cur, verifier, "Multiple pendrives detected. Choose one.", report_ids=report_ids
+                    )
+                except Exception:
+                    app.logger.exception("Failed writing stream reports export failure for multiple pendrives")
                 yield _emit({"event": "error", "code": "MULTIPLE_PENDRIVES",
                              "message": "Multiple pendrives detected. Choose one.",
                              "devices": devices})
                 return
             if err:
+                try:
+                    _log_reports_export_failure(cur, verifier, err, report_ids=report_ids)
+                except Exception:
+                    app.logger.exception("Failed writing stream reports export failure for resolve error")
                 yield _emit({"event": "error", "message": _friendly_export_error(err), "devices": devices})
                 return
             result["export_directory"] = str(export_dir)
