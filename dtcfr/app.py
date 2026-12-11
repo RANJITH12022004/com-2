@@ -6212,16 +6212,58 @@ def _friendly_export_error(exc_or_msg):
 
 
 def _udisks2_active() -> bool:
+    """True when udisks2 can serve mounts for USB export.
+
+    udisks2 is Type=dbus: systemd often reports inactive(dead) until activated.
+    Nudge via ``udisksctl status`` / ``systemctl start`` then re-check so export
+    is not blocked by a false negative on a healthy D-Bus unit.
+    """
+    def _is_active() -> bool:
+        try:
+            proc = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "udisks2.service"],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    if _is_active():
+        return True
+    # Activate D-Bus unit (no root required for udisksctl)
     try:
-        proc = subprocess.run(
-            ["systemctl", "is-active", "--quiet", "udisks2.service"],
+        subprocess.run(
+            ["udisksctl", "status"],
             capture_output=True,
-            timeout=5,
+            timeout=8,
             check=False,
         )
-        return proc.returncode == 0
     except Exception:
-        return False
+        pass
+    if _is_active():
+        return True
+    # Best-effort root start (sudo -n) used by kiosk ensure path
+    try:
+        subprocess.run(
+            ["sudo", "-n", "systemctl", "start", "udisks2.service"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        pass
+    try:
+        subprocess.run(
+            ["systemctl", "start", "udisks2.service"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        pass
+    return _is_active()
 
 
 @app.route("/api/reports/<int:report_id>/pdf", methods=["POST"])
