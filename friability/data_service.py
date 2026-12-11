@@ -242,6 +242,67 @@ def _load_json_file(filepath: pathlib.Path, default=None):
 _json_write_lock = threading.Lock()
 _json_tmp_seq = 0
 
+_NEVER_EMPTY_OVERWRITE = frozenset({"members.json", "factorySettings.json"})
+
+
+def _is_empty_payload(data) -> bool:
+    if data is None:
+        return True
+    if isinstance(data, (list, dict, str, bytes)) and len(data) == 0:
+        return True
+    return False
+
+
+def _has_protected_records(data) -> bool:
+    if isinstance(data, list):
+        return len(data) > 0
+    if isinstance(data, dict):
+        return len(data) > 0
+    return False
+
+
+def _members_biometric_link_count(members) -> int:
+    if not isinstance(members, list):
+        return 0
+    n = 0
+    for m in members:
+        if not isinstance(m, dict):
+            continue
+        t = m.get("fingerprintTemplateId")
+        if t in (None, "", 0, "0"):
+            continue
+        try:
+            if int(t) > 0:
+                n += 1
+        except (TypeError, ValueError):
+            continue
+    return n
+
+
+def _mirror_members_safety_copy(raw: bytes) -> None:
+    """Best-effort ext4 safety copy; never invent users."""
+    try:
+        if not raw or not raw.strip():
+            return
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, list) or len(data) < 1:
+            return
+        dest = _app_root_storage_dir() / "safety" / "members.safety.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload = raw if raw.endswith(b"\n") else raw + b"\n"
+        tmp = dest.parent / ("w{}-safety.tmp".format(os.getpid()))
+        with open(tmp, "wb") as f:
+            f.write(payload)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, dest)
+    except Exception:
+        _logger.exception("members safety mirror failed")
+
+
 
 def _save_json_file(filepath: pathlib.Path, data):
     """Replace JSON in place. Never truncate the destination first (FAT power loss leaves a 0-byte file)."""
@@ -257,6 +318,21 @@ def _save_json_file_durable(filepath: pathlib.Path, data):
     """
     filepath = pathlib.Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
+    # Refuse wiping protected CFR stores (members) with empty payloads.
+    if filepath.name in _NEVER_EMPTY_OVERWRITE and _is_empty_payload(data):
+        existing = _load_json_file(filepath, default=None)
+        if _has_protected_records(existing):
+            raise ValueError("Refusing to erase {} on USB (CFR store)".format(filepath.name))
+    if filepath.name == "members.json" and isinstance(data, list):
+        existing = _load_json_file(filepath, default=None)
+        old_links = _members_biometric_link_count(existing)
+        new_links = _members_biometric_link_count(data)
+        if isinstance(existing, list) and len(existing) > 0 and len(data) == 0:
+            raise ValueError("Refusing empty members.json overwrite (CFR store)")
+        if old_links > 0 and new_links == 0 and len(data) > 0:
+            raise ValueError(
+                "Refusing members.json write that clears all biometric links (had {}, now 0)".format(old_links)
+            )
     payload = json.dumps(data, indent=2, ensure_ascii=False)
     if not payload:
         raise ValueError("Refusing to replace {} with empty JSON".format(filepath.name))
@@ -279,6 +355,11 @@ def _save_json_file_durable(filepath: pathlib.Path, data):
             os.replace(tmp_path, filepath)
             if not filepath.is_file() or filepath.stat().st_size <= 0:
                 raise OSError("JSON replace left {} empty".format(filepath.name))
+            if filepath.name == "members.json":
+                try:
+                    _mirror_members_safety_copy(payload.encode("utf-8"))
+                except Exception:
+                    _logger.exception("post-write members safety mirror failed")
         finally:
             if tmp_path.exists():
                 try:
@@ -661,6 +742,24 @@ def list_members():
     members = _load_json_file(members_path, default=[])
     if not isinstance(members, list):
         members = []
+    # If USB members wiped empty, prefer safety mirror (never invent users).
+    if len(members) == 0:
+        try:
+            safety = _app_root_storage_dir() / "safety" / "members.safety.json"
+            if safety.is_file() and safety.stat().st_size > 2:
+                recovered = _load_json_file(safety, default=[])
+                if isinstance(recovered, list) and len(recovered) > 0:
+                    members = recovered
+                    _logger.warning(
+                        "members.json empty on storage; using safety mirror (%s users)",
+                        len(members),
+                    )
+                    try:
+                        _save_json_file_durable(members_path, members)
+                    except Exception:
+                        _logger.exception("failed restoring members.json from safety mirror")
+        except Exception:
+            _logger.exception("members safety recovery failed")
 
     normalized: List[Dict[str, Any]] = []
     for m in members:
@@ -1227,6 +1326,27 @@ def _save_member_record(updated: Dict[str, Any]) -> None:
     if not replaced:
         members.append(updated)
     _save_json_file(members_path, members)
+
+
+def apply_admin_temporary_password(member_id: int, new_password: str) -> Dict[str, Any]:
+    """Set an admin temporary password and require the user to change it on next login."""
+    m = get_member(member_id)
+    if not m:
+        raise ValueError("Member not found")
+    if str(m.get("username", "")).strip().upper() == FACTORY_USERNAME.upper():
+        raise ValueError("The factory user cannot be modified.")
+    pwd = str(new_password or "")
+    if not pwd:
+        raise ValueError("New password is required.")
+    m["password"] = pwd
+    m["passwordLastChangedAt"] = datetime.utcnow().isoformat() + "Z"
+    m["status"] = "active"
+    m["failedAttempts"] = 0
+    m["mustChangePassword"] = True
+    _set_creation_password_commitment(m, pwd)
+    _save_member_record(m)
+    return m
+
 
 
 def set_member_password(member_id: int, new_password: str, changed_at: Optional[str] = None) -> Dict[str, Any]:

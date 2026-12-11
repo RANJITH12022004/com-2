@@ -1,0 +1,15 @@
+[Unit]
+Description=Ensure udisks2 is running for kiosk USB export
+Documentation=man:udisks(8)
+After=dbus.service local-fs.target
+Wants=udisks2.service
+Before=kiosk-bridge.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/dtcfr/scripts/kiosk_ensure_udisks2.sh
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

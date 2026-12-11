@@ -242,6 +242,27 @@ def _udisksctl_mountpoint_of(device_path: str) -> Optional[str]:
     return None
 
 
+
+def summarize_block_devices_for_log() -> str:
+    """Compact lsblk summary for diagnostics when no exportable USB is found."""
+    flat = _lsblk_tree()
+    if not flat:
+        return "lsblk empty/unavailable"
+    bits = []
+    for node in flat:
+        path = node.get("path") or node.get("name") or "?"
+        bits.append(
+            "{path} type={t} fs={fs} uuid={u} mp={mp}".format(
+                path=path,
+                t=(node.get("type") or "-"),
+                fs=(node.get("fstype") or "-") or "-",
+                u=(node.get("uuid") or "-") or "-",
+                mp=(node.get("mountpoint") or "-") or "-",
+            )
+        )
+    return "; ".join(bits[:40])
+
+
 def ensure_pendrive_mounted(device_path: str, timeout_sec: float = 20.0) -> Dict[str, Any]:
     """Mount the device if not already mounted. Returns {ok, mountpoint, ...}.
 

@@ -2841,6 +2841,12 @@ def create_member():
         if gate:
             return gate
         member_data = request.get_json(force=True, silent=True) or {}
+        # TTA51_CREATE_MEMBER_PASSWORD_CHECK
+        _pwd_new = member_data.get("password")
+        if _pwd_new is not None and str(_pwd_new) != "":
+            _pwd_err = _password_strength_error(str(_pwd_new))
+            if _pwd_err:
+                return jsonify({"error": _pwd_err}), 400
         if _payload_has_protected_feature_overrides(member_data):
             return jsonify({"error": "Protected features cannot be overridden."}), 400
         if data_service.has_non_empty_feature_overrides(member_data) and not _can_assign_feature_overrides():
@@ -3100,9 +3106,13 @@ def unlock_member_route(member_id):
 
 @app.route("/api/data/members/<int:member_id>/reset-password", methods=["POST"])
 def reset_member_password_route(member_id):
-    """Admin unlock follow-up: set a new password without requiring the old one."""
-    if not (_session_has_internal("user-unlock") or _session_has_internal("user-manage")):
-        return jsonify({"error": "Forbidden. Password reset requires unlock or profile management permission."}), 403
+    """Admin unlock/enable follow-up: set a temporary password; user must change it on next login."""
+    if not (
+        _session_has_internal("user-unlock")
+        or _session_has_internal("user-manage")
+        or _session_has_internal("user-enable")
+    ):
+        return jsonify({"error": "Forbidden. Password reset requires unlock, enable, or profile management permission."}), 403
     try:
         before_member = data_service.get_member(member_id)
         if not before_member:
@@ -3117,15 +3127,19 @@ def reset_member_password_route(member_id):
         pwd_err = _password_strength_error(new_pwd)
         if pwd_err:
             return jsonify({"error": pwd_err}), 400
-        update = dict(before_member)
-        update["id"] = member_id
-        update["password"] = new_pwd
-        update["mustChangePassword"] = False
-        update["failedAttempts"] = 0
-        update["status"] = "active"
+        if hasattr(data_service, "apply_admin_temporary_password"):
+            updated = data_service.apply_admin_temporary_password(member_id, new_pwd)
+        else:
+            update = dict(before_member)
+            update["id"] = member_id
+            update["password"] = new_pwd
+            update["mustChangePassword"] = True
+            update["failedAttempts"] = 0
+            update["status"] = "active"
+            cur = data_service.get_current_user() or {}
+            data_service.save_member(update, acting_user_id=cur.get("id"))
+            updated = data_service.get_member(member_id) or update
         cur = data_service.get_current_user() or {}
-        data_service.save_member(update, acting_user_id=cur.get("id"))
-        updated = data_service.get_member(member_id) or update
         uname = updated.get("username") or updated.get("name") or ""
         sig = {
             "mode": "session",
@@ -3138,12 +3152,14 @@ def reset_member_password_route(member_id):
             entity_type="member",
             entity_id=member_id,
             entity_name=uname,
-            details="Password reset for {} by {}".format(uname, sig.get("username") or "--"),
+            details="Temporary password set for {} by {} (user must change on next login)".format(
+                uname, sig.get("username") or "--"
+            ),
             target_user=uname,
             signature=sig,
         )
         safe = data_service.sanitize_member_for_client(updated) or dict(updated)
-        return jsonify({"success": True, "member": safe}), 200
+        return jsonify({"success": True, "member": safe, "mustChangePassword": True}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -3736,7 +3752,15 @@ def password_expired_reset():
         updated_member = data_service.set_member_password(int(member.get("id")), new_password)
         data_service.clear_mandatory_password_reset_flags(int(member.get("id")))
         updated_member = data_service.get_member(int(member.get("id"))) or updated_member
-        data_service.record_successful_login(username)
+        # Expired reset also requires a fresh login with the new password.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         safe_member = data_service.sanitize_member_for_client(updated_member) or dict(updated_member)
         _audit_event(
             action="Password reset",
@@ -3747,7 +3771,7 @@ def password_expired_reset():
             details="Password reset after expiry",
             target_user=updated_member.get("username") or "",
         )
-        return jsonify({"ok": True, "member": safe_member}), 200
+        return jsonify({"ok": True, "member": safe_member, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -3781,17 +3805,23 @@ def mandatory_password_reset():
             return jsonify({"ok": False, "error": "New password must be different from your current password."}), 400
         if data_service.new_password_matches_creation_commitment(member, new_password):
             return jsonify(
-                {"ok": False, "error": "New password must be different from the password set when your account was created."}
+                {"ok": False, "error": "New password must be different from the temporary password set by an administrator."}
             ), 400
         data_service.complete_mandatory_password_reset(username, new_password)
-        data_service.record_successful_login(username)
+        # Do not open a session here — UI must force a fresh login with the new password.
+        try:
+            data_service.clear_current_user()
+        except Exception:
+            pass
+        try:
+            data_service.delete_session_power_audit_pending()
+        except Exception:
+            pass
         refreshed = data_service.get_member(int(member.get("id")))
         user = dict(refreshed) if refreshed else dict(auth_user)
         user.pop("password", None)
         user.pop("creationPasswordSalt", None)
         user.pop("creationPasswordHash", None)
-        data_service.save_current_user(user)
-        data_service.write_session_power_audit_pending(user)
         safe_user = data_service.sanitize_member_for_client(user) or user
         _audit_event(
             action="Password reset",
@@ -3799,10 +3829,10 @@ def mandatory_password_reset():
             entity_type="member",
             entity_id=member.get("id"),
             entity_name=member.get("username") or member.get("name") or "",
-            details="Mandatory first password change completed",
+            details="Mandatory password reset completed",
             target_user=member.get("username") or "",
         )
-        return jsonify({"ok": True, "user": safe_user}), 200
+        return jsonify({"ok": True, "user": safe_user, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -4864,6 +4894,37 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     return False
 
 
+def _audit_entry_wall_sort_key(entry):
+    """Sort key: wall-clock dateTime (latest first), then timestamp/id.
+
+    Monotonic timestamp bumps after System date change can disagree with dateTime;
+    operator-facing lists must follow wall-clock like Hardness.
+    """
+    raw = str((entry or {}).get("dateTime") or (entry or {}).get("date_time") or "").strip()
+    dt_obj = None
+    if raw:
+        for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                piece = raw[:19].replace("Z", "") if fmt.startswith("%Y-%m-%dT") else raw
+                dt_obj = datetime.strptime(piece, fmt)
+                break
+            except Exception:
+                dt_obj = None
+        if dt_obj is None and "T" in raw:
+            try:
+                dt_obj = datetime.fromisoformat(raw.replace("Z", "+00:00").split("+")[0])
+            except Exception:
+                dt_obj = None
+    ts = 0
+    try:
+        ts = int((entry or {}).get("timestamp") or 0)
+    except (TypeError, ValueError):
+        ts = 0
+    eid = str((entry or {}).get("id") or "")
+    wall = dt_obj.timestamp() if dt_obj is not None else (ts / 1000.0 if ts else 0)
+    return (wall, ts, eid)
+
+
 def _prepare_audit_entries_for_display(entries):
     out = []
     for entry in entries or []:
@@ -4873,6 +4934,8 @@ def _prepare_audit_entries_for_display(entries):
         row["role"] = _display_role_label(row.get("role"))
         row["details"] = _humanize_audit_details(row.get("action"), row.get("details"))
         out.append(row)
+    # Latest wall-clock first (monotonic timestamp bumps can disagree with dateTime).
+    out.sort(key=_audit_entry_wall_sort_key, reverse=True)
     return out
 
 
@@ -5558,6 +5621,60 @@ def save_report_pdf(report_id):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+
+def _udisks2_active() -> bool:
+    """True when udisks2 can serve mounts for USB export.
+
+    udisks2 is Type=dbus: systemd often reports inactive(dead) until activated.
+    Nudge via ``udisksctl status`` / ``systemctl start`` then re-check so export
+    is not blocked by a false negative on a healthy D-Bus unit.
+    """
+    def _is_active() -> bool:
+        try:
+            proc = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "udisks2.service"],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
+
+    if _is_active():
+        return True
+    try:
+        subprocess.run(
+            ["udisksctl", "status"],
+            capture_output=True,
+            timeout=8,
+            check=False,
+        )
+    except Exception:
+        pass
+    if _is_active():
+        return True
+    try:
+        subprocess.run(
+            ["sudo", "-n", "systemctl", "start", "udisks2.service"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        pass
+    try:
+        subprocess.run(
+            ["systemctl", "start", "udisks2.service"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except Exception:
+        pass
+    return _is_active()
+
+
 def _resolve_export_destination(device_path, requested_export_path):
     """Pick the destination directory on the external pendrive.
 
@@ -5569,7 +5686,30 @@ def _resolve_export_destination(device_path, requested_export_path):
         return pathlib.Path(requested_export_path), None, [], None
     devices = usb_export.list_external_pendrives()
     if not devices:
-        return None, "No external pendrive detected. Please connect a USB pendrive and try again.", [], None
+        summary = ""
+        try:
+            summary = usb_export.summarize_block_devices_for_log()
+        except Exception:
+            summary = ""
+        udisks_ok = _udisks2_active()
+        app.logger.warning(
+            "USB export: no external pendrive listed (udisks2_active=%s). block devices: %s",
+            udisks_ok,
+            summary or "(unavailable)",
+        )
+        if not udisks_ok:
+            return (
+                None,
+                "USB disk service (udisks2) is not running. Restart the instrument and try again.",
+                [],
+                None,
+            )
+        return (
+            None,
+            "No exportable USB found. Connect a FAT32/exFAT pendrive and try again.",
+            [],
+            None,
+        )
     if device_path:
         match = next((d for d in devices if d.get("path") == device_path), None)
         if not match:
@@ -5581,9 +5721,28 @@ def _resolve_export_destination(device_path, requested_export_path):
         return None, "MULTIPLE_PENDRIVES", devices, None
     mounted_now = None
     if not chosen.get("mounted") or not chosen.get("mountpoint"):
+        if not _udisks2_active():
+            app.logger.warning("USB export: udisks2 inactive before mount of %s", chosen.get("path"))
+            return (
+                None,
+                "USB disk service (udisks2) is not running. Restart the instrument and try again.",
+                devices,
+                None,
+            )
         mount_res = usb_export.ensure_pendrive_mounted(chosen["path"])
         if not mount_res.get("ok"):
-            return None, "Could not mount {}: {}".format(chosen["path"], mount_res.get("error") or "unknown"), devices, None
+            raw = mount_res.get("error") or mount_res.get("raw") or "unknown"
+            app.logger.warning(
+                "USB export: mount failed for %s: %s",
+                chosen.get("path"),
+                raw,
+            )
+            return (
+                None,
+                "Could not mount {}: {}".format(chosen["path"], raw),
+                devices,
+                None,
+            )
         chosen["mountpoint"] = mount_res.get("mountpoint")
         if not mount_res.get("already_mounted"):
             mounted_now = chosen["path"]
@@ -6485,6 +6644,8 @@ def biometric_enroll_capture():
         if step not in (1, 2):
             return jsonify({"ok": False, "error": "step must be 1 or 2"}), 400
         member = data_service.get_member_by_username(username)
+        if bool(payload.get("draftEnroll")) and member:
+            return jsonify({"ok": False, "error": "Username already exists"}), 409
         draft_enroll = bool(payload.get("draftEnroll")) and not member
         enable_flow = bool(payload.get("enableFlow"))
         if not member and not draft_enroll:
