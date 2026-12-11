@@ -2402,7 +2402,7 @@ function updateSettingsVisibility() {
     if (auditExportCard) {
         auditExportCard.style.display = (canAudit && canExport) ? '' : 'none';
     }
-    var exportReportsBtn = document.querySelector('#page-export button[onclick*="exportFromSelection('reports')"]');
+    var exportReportsBtn = document.querySelector('#page-export button[onclick*="exportFromSelection(\'reports\')"]');
     if (exportReportsBtn) {
         exportReportsBtn.style.display = (canReports && canExport) ? '' : 'none';
     }
