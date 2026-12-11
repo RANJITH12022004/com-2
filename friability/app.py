@@ -6989,6 +6989,12 @@ def _set_datetime_common():
             audit_service.shift_audit_export_purge_schedule(delta_ms)
         except Exception:
             app.logger.exception("Failed shifting audit export purge schedule after clock change")
+    # Re-anchor in-process monotonic audit stamps to the new wall clock. After a
+    # backward jump, keeping a future _last_audit_timestamp_ms would mint more
+    # corrupt high timestamp_ms values (date±1y skew) while dateTime shows the past.
+    global _last_audit_timestamp_ms
+    with _audit_timestamp_lock:
+        _last_audit_timestamp_ms = 0
     _audit(
         None,
         None,

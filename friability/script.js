@@ -5616,7 +5616,9 @@ function bindTouchPanScroll(el) {
     var activePointerId = null;
     var usingTouch = false;
     var captured = false;
-    var blockClickUntil = 0;
+    // Monotonic deadline — Date.now() freezes clicks for the whole jump after
+    // System date change moves the wall clock backward (hardness has no this binder).
+    var blockClickUntilMono = 0;
     var DRAG_THRESHOLD = 10;
 
     function releaseCapture(pointerId) {
@@ -5676,12 +5678,12 @@ function bindTouchPanScroll(el) {
         // Briefly block only the synthetic click that follows a real scroll.
         // Do not leave a long-lived swallow that breaks Open / nav.
         if (wasScroll) {
-            blockClickUntil = Date.now() + 50;
+            blockClickUntilMono = performance.now() + 50;
         }
     }
 
     el.addEventListener('click', function (e) {
-        if (Date.now() < blockClickUntil) {
+        if (performance.now() < blockClickUntilMono) {
             e.preventDefault();
             e.stopPropagation();
         }
