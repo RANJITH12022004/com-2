@@ -1765,10 +1765,6 @@ function saveFriabilityTolerance() {
         showErr('Weight Gain must be a number.');
         return;
     }
-    if (lower != null && upper != null && lower > upper) {
-        showErr('Weight Loss must be less than or equal to Weight Gain.');
-        return;
-    }
     if (err) {
         err.style.display = 'none';
         err.textContent = '';
@@ -2376,9 +2372,21 @@ function updateSettingsVisibility() {
         var ok = u && typeof canAccess === 'function' ? canAccess(u, featureKey) : false;
         el.style.display = ok ? '' : 'none';
     }
-    showIf('.settings-datetime', 'edit-datetime');
+    // Do not use shared settings-* classes on the export page cards for datetime/recipes —
+    // those classes also live on Settings hub tiles. Export cards are gated below.
+    var settingsDatetime = document.querySelector('#page-settings .settings-datetime, .settings-card.settings-datetime:not(#page-export *)');
+    // Settings hub datetime card only:
+    document.querySelectorAll('.settings-card.settings-datetime').forEach(function (el) {
+        if (el.closest('#page-export')) return;
+        var ok = u && typeof canAccess === 'function' ? canAccess(u, 'edit-datetime') : false;
+        el.style.display = ok ? '' : 'none';
+    });
+    document.querySelectorAll('.settings-card.settings-recipes').forEach(function (el) {
+        if (el.id === 'export-audit-trails-card' || el.closest('#page-export')) return;
+        var ok = u && typeof canAccess === 'function' ? canAccess(u, 'recipe-list') : false;
+        el.style.display = ok ? '' : 'none';
+    });
     showIf('.settings-user-groups', 'user-manage');
-    showIf('.settings-recipes', 'recipe-list');
     var disableCard = document.querySelector('.settings-disable');
     if (disableCard) {
         var show =
@@ -2387,10 +2395,16 @@ function updateSettingsVisibility() {
         disableCard.style.display = show ? '' : 'none';
     }
     showIf('.settings-validation', 'validation-test');
+    var canExport = u && typeof userCanExportToUsb === 'function' && userCanExportToUsb(u);
+    var canAudit = (typeof canViewAuditLog === 'function' && canViewAuditLog()) || rl === 'factory';
+    var canReports = (typeof userCanViewReports === 'function' && userCanViewReports(u)) || rl === 'factory';
     var auditExportCard = document.getElementById('export-audit-trails-card');
     if (auditExportCard) {
-        var canAudit = (typeof canViewAuditLog === 'function' && canViewAuditLog()) || rl === 'factory';
-        auditExportCard.style.display = canAudit ? '' : 'none';
+        auditExportCard.style.display = (canAudit && canExport) ? '' : 'none';
+    }
+    var exportReportsBtn = document.querySelector('#page-export button[onclick*="exportFromSelection('reports')"]');
+    if (exportReportsBtn) {
+        exportReportsBtn.style.display = (canReports && canExport) ? '' : 'none';
     }
     var factoryCard = document.querySelector('.settings-factory');
     if (factoryCard) {
@@ -2706,7 +2720,7 @@ function goBack() {
         return;
     } else if (pageId === 'page-validate-type-select' || pageId === 'page-validate') {
         if (isValidationPartiallyCompleted() && !isValidationFullyCompleted()) {
-            showAppModal('Complete both USP 1 and USP 2 validation before exiting Validation.', 'Validation');
+            showAppModal('Complete the USP validation before exiting Validation.', 'Validation');
             return;
         }
         if (pageId === 'page-validate-type-select') {
@@ -2742,20 +2756,38 @@ function goBack() {
     } else if (pageId === 'page-settings' || pageId === 'page-reports' || pageId === 'page-user-profile' || pageId === 'page-manage-recipes') {
         goToPage('home');
     } else if (pageId === 'page-password-expired-reset') {
-        if (window._passwordResetScreenMode === 'admin-unlock') {
-            cancelAdminUnlockPasswordReset();
-            return;
-        }
         if (window._passwordResetScreenMode === 'profile') {
-            cancelProfilePasswordReset();
+            if (typeof cancelProfilePasswordReset === 'function') {
+                cancelProfilePasswordReset();
+                return;
+            }
+            if (typeof cancelProfilePasswordChange === 'function') {
+                cancelProfilePasswordChange();
+                return;
+            }
+            window._passwordResetScreenMode = '';
+            window._mandatoryPasswordResetPending = false;
+            goToPage('user-profile');
+        } else if (window._passwordResetScreenMode === 'admin-unlock') {
+            if (typeof cancelAdminUnlockPasswordReset === 'function') {
+                cancelAdminUnlockPasswordReset();
+                return;
+            }
+            window._passwordResetScreenMode = '';
+            window._adminUnlockMemberId = null;
+            var oldWrapBack = document.getElementById('expired-reset-old-password-wrap');
+            if (oldWrapBack) oldWrapBack.style.display = '';
+            goToPage('manage-members');
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        } else {
+            // mandatory / expired from login: Back must not log out
+            if (typeof showAppModal === 'function') {
+                showAppModal('Please reset your password before leaving this screen.', 'Reset Password');
+            } else if (typeof kioskAlert === 'function') {
+                kioskAlert('Please reset your password before leaving this screen.');
+            }
             return;
         }
-        if (window._mandatoryPasswordResetPending) {
-            showAppModal('Please reset your password before leaving this screen.', 'Reset Password');
-            return;
-        }
-        _restoreSidebarAndHeaderAfterExpiredReset();
-        showLoginScreen();
     } else {
         goToPage('home');
     }
@@ -2934,15 +2966,22 @@ function cancelProfilePasswordReset() {
     goToPage('user-profile');
 }
 
-function showAdminUnlockPasswordResetScreen(memberId, username) {
+function showAdminUnlockPasswordResetScreen(memberId, username, opts) {
+    opts = opts || {};
     window._adminUnlockMemberId = memberId;
     window._passwordResetScreenMode = 'admin-unlock';
+    window._adminTempPasswordRestoreStatus = opts.restoreStatus || 'locked';
+    window._adminTempPasswordContext = opts.context || 'unlock';
     window._mandatoryPasswordResetPending = false;
     var titleEl = document.getElementById('password-reset-page-title');
     var subEl = document.getElementById('password-reset-page-subtitle');
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
-    if (titleEl) titleEl.textContent = 'Set New Password';
-    if (subEl) subEl.textContent = 'Account unlocked. Set a new password for this profile (current password not required).';
+    if (titleEl) titleEl.textContent = 'Set Temporary Password';
+    if (subEl) {
+        subEl.textContent = (opts.context === 'enable')
+            ? 'Account enabled. Set a temporary password for this profile. The user must change it on next login.'
+            : 'Account unlocked. Set a temporary password for this profile. The user must change it on next login.';
+    }
     if (oldWrap) oldWrap.style.display = 'none';
     _setPasswordResetCancelVisible(true);
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
@@ -2962,6 +3001,8 @@ function showAdminUnlockPasswordResetScreen(memberId, username) {
 }
 
 function cancelAdminUnlockPasswordReset() {
+    var mid = window._adminUnlockMemberId;
+    var restoreStatus = window._adminTempPasswordRestoreStatus || 'locked';
     var oldWrap = document.getElementById('expired-reset-old-password-wrap');
     if (oldWrap) oldWrap.style.display = '';
     var cancelBtn = document.getElementById('password-reset-cancel-btn');
@@ -2969,8 +3010,19 @@ function cancelAdminUnlockPasswordReset() {
     _setPasswordResetCancelVisible(false);
     window._passwordResetScreenMode = null;
     window._adminUnlockMemberId = null;
+    window._adminTempPasswordRestoreStatus = null;
+    window._adminTempPasswordContext = null;
+    if (mid && typeof apiRequest === 'function' && typeof API_BASE !== 'undefined') {
+        apiRequest(API_BASE + '/api/data/members/' + mid, {
+            method: 'PUT',
+            body: { id: mid, status: restoreStatus }
+        }).catch(function () { /* best effort */ }).then(function () {
+            if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        });
+    } else if (typeof loadMembersAndRender === 'function') {
+        loadMembersAndRender();
+    }
     goToPage('manage-members');
-    if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
 }
 
 function submitAdminUnlockPasswordReset() {
@@ -3017,7 +3069,7 @@ function submitAdminUnlockPasswordReset() {
             _setPasswordResetCancelVisible(false);
             window._passwordResetScreenMode = null;
             window._adminUnlockMemberId = null;
-            showAppModal('Password set. The user can log in with the new password.', 'Set New Password');
+            showAppModal('Temporary password set. The user must change it on next login.', 'Set Temporary Password');
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
             goToPage('manage-members');
         } else {
@@ -3127,9 +3179,18 @@ function submitMandatoryPasswordReset() {
         return res.text().then(function (text) { return { ok: res.ok, status: res.status, body: { error: text } }; });
     }).then(function (result) {
         var data = result.body || {};
-        if (result.ok && data.ok && data.user) {
+        if (result.ok && data.ok) {
             window._mandatoryPasswordResetPending = false;
             window._passwordResetScreenMode = 'expired';
+            // Hardness parity: do not open a session here — force fresh login.
+            if (data.requireLogin || !data.user) {
+                try { localStorage.removeItem('currentUser'); } catch (e) {}
+                window.currentUser = null;
+                if (typeof currentUser !== 'undefined') currentUser = null;
+                showAppModal('Password updated. Please log in with your new password.', 'Reset Password');
+                if (typeof showLoginScreen === 'function') showLoginScreen();
+                return;
+            }
             window.currentUser = data.user;
             try { localStorage.setItem('currentUser', JSON.stringify(data.user)); } catch (e) {}
             if (typeof currentUser !== 'undefined') currentUser = data.user;
@@ -3668,10 +3729,20 @@ function skipMemberBiometricEnrollment() {
         && ((typeof _pendingEditMemberDraft !== 'undefined' && _pendingEditMemberDraft) || window._pendingEditMemberDraft));
     var isEnable = !!(window._pendingEnableMemberDraft);
     var show = (typeof showAppModal === 'function') ? showAppModal : (typeof showModalCompat === 'function' ? showModalCompat : function () {});
+    // Enable flow: Skip must NOT enable and must NOT leave/reuse old biometric.
+    if (isEnable) {
+        if (typeof discardPendingEnableMemberDraft === 'function') discardPendingEnableMemberDraft();
+        if (typeof _addMemberLastSavedId !== 'undefined') _addMemberLastSavedId = null;
+        window._addMemberLastSavedId = null;
+        window._biometricEnrollReturnPage = null;
+        window._biometricReturnPage = null;
+        if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+        show('Enable cancelled. Register a fingerprint to enable this account.', 'Enable');
+        goToPage(returnPage === 'member-biometric' ? 'manage-members' : (returnPage || 'manage-members'));
+        return;
+    }
     var commit = Promise.resolve(null);
-    if (isEnable && typeof commitPendingEnableMemberDraft === 'function') {
-        commit = commitPendingEnableMemberDraft();
-    } else if (typeof commitAllPendingMemberDrafts === 'function') {
+    if (typeof commitAllPendingMemberDrafts === 'function') {
         commit = commitAllPendingMemberDrafts(null);
     } else if (typeof commitPendingNewMemberDraft === 'function') {
         commit = commitPendingNewMemberDraft();
@@ -3682,8 +3753,8 @@ function skipMemberBiometricEnrollment() {
         window._biometricEnrollReturnPage = null;
         window._biometricReturnPage = null;
         if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-        var title = isEnable ? 'Enable' : (isEdit ? 'Edit Profile' : 'Add Member');
-        var msg = isEnable ? 'Account enabled.' : (isEdit ? 'Profile updated successfully.' : 'Member saved successfully.');
+        var title = isEdit ? 'Edit Profile' : 'Add Member';
+        var msg = isEdit ? 'Profile updated successfully.' : 'Member saved successfully.';
         show(msg, title);
         goToPage(returnPage);
     }).catch(function (err) {
@@ -3714,6 +3785,25 @@ function enrollMemberBiometric() {
     var enableFlow = !!(window._pendingEnableMemberDraft || (typeof _pendingEnableMemberDraft !== 'undefined' && _pendingEnableMemberDraft));
     // Do NOT persist the profile until Skip or successful enroll completes.
     var ensureMember = Promise.resolve(null);
+    // TTA51_PRE_ENROLL_CREDENTIAL_GUARD
+    if (hasCreateDraft) {
+        var _draftG = window._pendingNewMemberDraft || (typeof _pendingNewMemberDraft !== 'undefined' ? _pendingNewMemberDraft : null);
+        if (_draftG) {
+            if (typeof getStrongPasswordError === 'function') {
+                var _pe = getStrongPasswordError(String(_draftG.password || ''));
+                if (_pe) {
+                    if (typeof showAppModal === 'function') showAppModal(_pe, 'Add Member');
+                    else if (typeof showModalCompat === 'function') showModalCompat(_pe, 'Add Member');
+                    if (typeof goToPage === 'function') goToPage('add-member');
+                    return;
+                }
+            }
+            ensureMember = (typeof refreshMembersCacheThenCheckUsername === 'function')
+                ? refreshMembersCacheThenCheckUsername(String(_draftG.username || username || ''), 'Add Member')
+                    .then(function (taken) { if (taken) { if (typeof goToPage === 'function') goToPage('add-member'); return Promise.reject({ code: 'username-taken', message: 'username-taken' }); } })
+                : Promise.resolve(null);
+        }
+    }
     var captureOpts = { draftEnroll: useDraftEnroll, enableFlow: enableFlow };
 
     showBiometricEnrollUi({
@@ -3799,19 +3889,32 @@ function enrollMemberBiometric() {
             ? commitAllPendingMemberDrafts(bioMeta)
             : Promise.resolve(null);
         return commitP.then(function () {
-            if (window._pendingEnableMemberDraft && typeof commitPendingEnableMemberDraft === 'function') {
-                return commitPendingEnableMemberDraft();
+            var enableDraft = window._pendingEnableMemberDraft || null;
+            if (enableDraft && typeof commitPendingEnableMemberDraft === 'function') {
+                return commitPendingEnableMemberDraft().then(function (data) {
+                    return { enableDraft: enableDraft, data: data };
+                });
             }
-            return null;
-        }).then(function () {
+            return { enableDraft: null, data: null };
+        }).then(function (res) {
             hideBiometricProgressOverlay();
             _addMemberLastSavedId = null;
             if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
+            var enableDraft = res && res.enableDraft;
+            if (enableDraft && typeof showAdminUnlockPasswordResetScreen === 'function') {
+                showAdminUnlockPasswordResetScreen(
+                    enableDraft.memberId,
+                    enableDraft.username || '',
+                    { restoreStatus: 'disabled', context: 'enable' }
+                );
+                return;
+            }
             showAppModal('Fingerprint enrolled successfully.', 'Register Fingerprint');
             goToPage(window._biometricEnrollReturnPage || 'user-profile');
             window._biometricEnrollReturnPage = null;
         });
     }).catch(function (err) {
+        if (err && (err.code === 'username-taken' || err.message === 'username-taken')) return;
         if (_biometricEnrollCancelled) return;
         hideBiometricProgressOverlay();
         showAppModal('Fingerprint enrollment failed: ' + (err && err.message ? err.message : 'Network error'), 'Register Fingerprint');
@@ -4772,6 +4875,7 @@ var _recipeSaveInFlight = false;
 
 function saveRecipeFromParams() {
     if (_recipeSaveInFlight) return;
+    _recipeSaveInFlight = true;
     var nameEl = document.getElementById('recipe-product-name');
     var productName = nameEl && nameEl.value ? nameEl.value.trim() : '';
     var speedEl = document.getElementById('recipe-speed');
@@ -4787,6 +4891,7 @@ function saveRecipeFromParams() {
 
     if (!productName) {
         showAppModal('Please enter recipe name.', 'Create Recipe');
+        _recipeSaveInFlight = false;
         return;
     }
     if (mode === 'USP') {
@@ -4837,7 +4942,6 @@ function saveRecipeFromParams() {
     var method = editId ? 'PUT' : 'POST';
     var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
 
-    _recipeSaveInFlight = true;
     var tokenPromise = role === 'factory'
         ? Promise.resolve('')
         : refreshActiveQaCount().then(function () {
@@ -5689,7 +5793,7 @@ function initValidationRunPage() {
     setValRunEl('val-run-usp', 'USP');
     setValRunEl('val-run-rpm', String(VALIDATION_TARGET_RPM));
     setValRunEl('val-run-set-time', '04:00');
-    setValRunEl('val-run-expected', validationRunTarget + ' (±' + validationRunTolerance + ')');
+    setValRunEl('val-run-expected', String(validationRunTarget));
     setValRunEl('val-run-rotation-count', '0');
     setValRunEl('val-run-current-rpm', '--');
     setValRunEl('val-run-rpm-sub', VALIDATION_TARGET_RPM + ' ±1');
@@ -5853,7 +5957,7 @@ function unlockMember(id) {
                         return found ? found.username : '';
                     })();
                 if (typeof showAdminUnlockPasswordResetScreen === 'function') {
-                    showAdminUnlockPasswordResetScreen(id, username);
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'locked', context: 'unlock' });
                 } else {
                     showAppModal('Account unlocked. The user must reset their password on next login.', 'Unlock');
                 }
@@ -5907,7 +6011,11 @@ function enableMember(id) {
         if (!bioOn) {
             return apiRequest(API_BASE + '/api/data/members/' + id + '/enable', { method: 'POST' }).then(function () {
                 if (typeof loadMembersAndRender === 'function') loadMembersAndRender();
-                show('Account enabled.', 'Enable');
+                if (typeof showAdminUnlockPasswordResetScreen === 'function') {
+                    showAdminUnlockPasswordResetScreen(id, username, { restoreStatus: 'disabled', context: 'enable' });
+                } else {
+                    show('Account enabled.', 'Enable');
+                }
             }).catch(function (err) {
                 show('Failed to enable: ' + (err && err.message ? err.message : 'Unknown error'), 'Enable');
             });
@@ -6034,7 +6142,7 @@ function loadReports(filterType, opts) {
                 var row = document.createElement('tr');
                 var name = r.name;
                 if (!name && r.type === 'validation') {
-                    if (!name) name = 'Validation - ' + (r.validationSubtype === 'load' ? 'USP 2' : 'USP 1');
+                    if (!name) name = 'Validation - USP';
                 }
                 if (!name) name = (r.recipe && r.recipe.productName) || 'Report ' + (r.id || (i + 1));
                 name = String(name).replace(/\bAborted\b/gi, 'Not Completed');
@@ -9984,6 +10092,50 @@ function selectRole(roleName) {
     }
 }
 
+
+function usernameAlreadyTaken(username, excludeMemberId) {
+    var key = String(username || '').trim().toLowerCase();
+    if (!key) return false;
+    var members = Array.isArray(membersCache) ? membersCache : [];
+    var excl = (excludeMemberId == null || excludeMemberId === '') ? null : Number(excludeMemberId);
+    for (var i = 0; i < members.length; i++) {
+        var m = members[i];
+        if (!m) continue;
+        if (excl != null && !isNaN(excl) && Number(m.id) === excl) continue;
+        if (String(m.username || '').trim().toLowerCase() === key) return true;
+    }
+    return false;
+}
+
+function rejectIfUsernameTaken(username, title, excludeMemberId) {
+    title = title || 'Add Member';
+    if (!usernameAlreadyTaken(username, excludeMemberId)) return Promise.resolve(false);
+    var msg = 'Username already exists.';
+    if (typeof showModalCompat === 'function') return showModalCompat(msg, title).then(function () { return true; });
+    if (typeof showAppModal === 'function') return showAppModal(msg, title).then(function () { return true; });
+    if (typeof kioskAlert === 'function') kioskAlert(msg);
+    else alert(msg);
+    return Promise.resolve(true);
+}
+
+function refreshMembersCacheThenCheckUsername(username, title, excludeMemberId) {
+    title = title || 'Add Member';
+    var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+    var req = (typeof apiRequest === 'function')
+        ? apiRequest(base + '/api/data/members')
+        : Promise.resolve(null);
+    return Promise.resolve(req).then(function (data) {
+        if (data && Array.isArray(data.members)) {
+            membersCache = data.members;
+            if (typeof window !== 'undefined') window.membersCache = data.members;
+        }
+        return rejectIfUsernameTaken(username, title, excludeMemberId);
+    }).catch(function () {
+        // Fall back to in-memory cache if refresh fails.
+        return rejectIfUsernameTaken(username, title, excludeMemberId);
+    });
+}
+
 function getStrongPasswordError(password) {
     var pwd = String(password || '');
     if (
@@ -10450,63 +10602,69 @@ function saveNewMember() {
         return;
     }
 
-    var allowList = (_addMemberFeatureOverrides && _addMemberFeatureOverrides.allow) ? _addMemberFeatureOverrides.allow.slice() : [];
-    if (allowList.length < 1) {
-        showAppModal('Select at least one user functionality to continue.', 'Add Member');
-        return;
-    }
-    if (!sessionCanAssignFeatureOverrides()) {
-        showAppModal('You do not have permission to assign permission cards.', 'Add Member');
-        return;
-    }
+    refreshMembersCacheThenCheckUsername(username, 'Add Member').then(function (taken) {
+        if (taken) return;
 
-    var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
-    if (!groupMeta) {
-        showAppModal('Select a profile power for this member.', 'Add Member');
-        return;
-    }
-    role = groupMeta.name;
-    var roleHiddenEl = document.getElementById('selected-role');
-    if (roleHiddenEl) roleHiddenEl.value = role;
-    var payload = {
-        name: fullName,
-        username: username,
-        password: password,
-        role: role,
-        userGroupId: groupMeta.id,
-        userGroupName: groupMeta.name,
-        featureOverrides: {
-            allow: allowList,
-            deny: []
-        }
-    };
 
-    // Defer persist until Skip / biometric success so Back does not create the member.
-    _pendingNewMemberDraft = payload;
-    window._pendingNewMemberDraft = payload;
-    _clearAddMemberForm();
+            var allowList = (_addMemberFeatureOverrides && _addMemberFeatureOverrides.allow) ? _addMemberFeatureOverrides.allow.slice() : [];
+            if (allowList.length < 1) {
+                showAppModal('Select at least one user functionality to continue.', 'Add Member');
+                return;
+            }
+            if (!sessionCanAssignFeatureOverrides()) {
+                showAppModal('You do not have permission to assign permission cards.', 'Add Member');
+                return;
+            }
 
-    if (biometricEnabledSetting) {
-        _populateMemberBiometricSummary({
-            name: fullName,
-            username: username,
-            role: role
-        });
-        if (typeof setMemberBiometricSkipLabel === 'function') {
-            setMemberBiometricSkipLabel('Skip for Now');
-        }
-        goToPage('member-biometric');
-        return;
-    }
+            var groupMeta = (typeof _selectedUserGroupMeta === 'function') ? _selectedUserGroupMeta() : null;
+            if (!groupMeta) {
+                showAppModal('Select a profile power for this member.', 'Add Member');
+                return;
+            }
+            role = groupMeta.name;
+            var roleHiddenEl = document.getElementById('selected-role');
+            if (roleHiddenEl) roleHiddenEl.value = role;
+            var payload = {
+                name: fullName,
+                username: username,
+                password: password,
+                role: role,
+                userGroupId: groupMeta.id,
+                userGroupName: groupMeta.name,
+                featureOverrides: {
+                    allow: allowList,
+                    deny: []
+                }
+            };
 
-    commitPendingNewMemberDraft().then(function () {
-        showAppModal('Member saved successfully.', 'Add Member');
-        loadMembersAndRender();
-        goToPage('manage-members');
-    }).catch(function (err) {
-        showAppModal('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+            // Defer persist until Skip / biometric success so Back does not create the member.
+            _pendingNewMemberDraft = payload;
+            window._pendingNewMemberDraft = payload;
+            _clearAddMemberForm();
+
+            if (biometricEnabledSetting) {
+                _populateMemberBiometricSummary({
+                    name: fullName,
+                    username: username,
+                    role: role
+                });
+                if (typeof setMemberBiometricSkipLabel === 'function') {
+                    setMemberBiometricSkipLabel('Skip for Now');
+                }
+                goToPage('member-biometric');
+                return;
+            }
+
+            commitPendingNewMemberDraft().then(function () {
+                showAppModal('Member saved successfully.', 'Add Member');
+                loadMembersAndRender();
+                goToPage('manage-members');
+            }).catch(function (err) {
+                showAppModal('Failed to save member: ' + (err && err.message ? err.message : 'Network error'), 'Add Member');
+            });
     });
 }
+
 function closeRoleModal() {
     var overlay = document.getElementById('role-modal-overlay');
     if (overlay) overlay.style.display = 'none';

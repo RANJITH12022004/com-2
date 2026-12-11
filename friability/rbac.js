@@ -4,6 +4,9 @@
  * Non-Factory users (including Admin): capability is driven only by permission cards
  * stored in featureOverrides.allow. Role name does not grant feature access.
  * Factory / RLERLT: full access except factory-only routes handled separately.
+ *
+ * Role caps may soften a card-granted feature to view-only; they must never revoke
+ * a feature that was explicitly granted via permission cards (hardness parity).
  */
 
 var ROLE_RESTRICTIONS = {
@@ -12,33 +15,15 @@ var ROLE_RESTRICTIONS = {
     'factory-reset': 'no-access',
   },
   supervisor: {
-    // user-manage is NOT view-only: Reviewer with perm_profile_admin must Edit Profile.
-    'user-add': 'no-access',
-    'user-delete': 'no-access',
-    'user-unlock': 'no-access',
-    'user-enable': 'no-access',
-    'user-change-role': 'no-access',
     'factory-settings': 'view-only',
     'factory-reset': 'no-access',
-    'edit-datetime': 'no-access',
-    'reports-delete': 'no-access',
-    'recipe-delete': 'no-access',
+    // Soft caps only — cards still grant the feature; these limit write actions.
+    // user-manage is NOT view-only: Reviewer with perm_profile_admin must Edit Profile.
+    'reports-delete': 'view-only',
   },
   user: {
-    'user-manage': 'no-access',
-    'user-add': 'no-access',
-    'user-delete': 'no-access',
-    'user-unlock': 'no-access',
-    'user-enable': 'no-access',
-    'user-change-role': 'no-access',
     'factory-settings': 'no-access',
     'factory-reset': 'no-access',
-    'edit-datetime': 'no-access',
-    'recipe-edit': 'no-access',
-    'recipe-delete': 'no-access',
-    'reports-delete': 'no-access',
-    'validate-menu': 'no-access',
-    'validation-test': 'no-access',
   },
   factory: {},
 };
@@ -334,8 +319,8 @@ function getEffectiveRestriction(roleOrUser, featureKey) {
   });
   if (!hasFeature) return 'no-access';
 
+  // Cards drive access: role may soften to view-only, but must not revoke a card grant.
   var roleCap = getRestriction(role, featureKey);
-  if (roleCap === 'no-access') return 'no-access';
   if (roleCap === 'view-only') return 'view-only';
   return 'full-access';
 }

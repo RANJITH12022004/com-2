@@ -3032,6 +3032,7 @@ def update_member(member_id):
 
 @app.route("/api/data/members/<int:member_id>", methods=["DELETE"])
 def delete_member(member_id):
+    """Hardness parity: soft-disable profile and delete biometric template from sensor."""
     try:
         gate = _require_session_internal("user-delete", "Forbidden. You do not have permission to delete users.")
         if gate:
@@ -3039,27 +3040,59 @@ def delete_member(member_id):
         member = data_service.get_member(member_id)
         if not member:
             return jsonify({"error": "Member not found"}), 404
+        target_username = (member.get("username") or "").strip()
+        target_name = (member.get("name") or target_username or "").strip() or "--"
+        if str(target_username).strip().upper() == data_service.FACTORY_USERNAME.upper():
+            return jsonify({"error": "The factory profile cannot be disabled."}), 403
         before_member = dict(member)
         cur = data_service.get_current_user() or {}
         disabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
         disabled_user = str(member.get("username") or member.get("name") or "--").strip() or "--"
-        # Keep biometric template linked so disabled login can report Account disabled
-        # (explicit unenroll / factory wipe remain destructive elsewhere).
+        sig = {
+            "mode": "session",
+            "username": disabled_by,
+            "role": str((cur or {}).get("role") or "--").strip() or "--",
+        }
+        template_id = member.get("fingerprintTemplateId")
+        if template_id is not None:
+            deleted = biometric_service.delete_template(template_id)
+            if not deleted.get("ok"):
+                _audit_event(
+                    action="User disable",
+                    outcome="failed",
+                    entity_type="member",
+                    entity_id=member_id,
+                    entity_name=target_username or target_name,
+                    details="Member disable failed (fingerprint): {} | {}".format(
+                        target_username or "--",
+                        deleted.get("error") or "sensor template delete failed",
+                    ),
+                    target_user=target_username,
+                    before=before_member,
+                    signature=sig,
+                    extra={"templateId": template_id},
+                )
+                return jsonify({
+                    "error": deleted.get("error") or "Failed to delete fingerprint template from sensor",
+                    "templateId": int(template_id) if str(template_id).isdigit() or isinstance(template_id, int) else template_id,
+                }), 400
+            data_service.clear_member_biometric(member_id)
         member = data_service.disable_member(member_id)
         _audit_event(
-            action="User disable",
+            action="User disabled",
             outcome="success",
             entity_type="member",
             entity_id=member_id,
-            entity_name=member.get("username") or member.get("name") or "",
-            details="Account disabled",
-            target_user=member.get("username") or "",
+            entity_name=target_username or target_name,
+            details="Account disabled (biometric template removed)",
+            target_user=target_username,
             before=before_member,
             after=member,
-            signature={"mode": "session", "username": str((cur or {}).get("username") or (cur or {}).get("name") or "--"), "role": str((cur or {}).get("role") or "--")},
+            signature=sig,
             extra={
                 "disabledBy": disabled_by,
                 "disabledUser": disabled_user,
+                "templateIdFreed": template_id,
             },
         )
         return jsonify({"success": True, "member": member}), 200
@@ -3169,13 +3202,16 @@ def reset_member_password_route(member_id):
 
 @app.route("/api/data/members/<int:member_id>/disable", methods=["POST"])
 def disable_member_route(member_id):
-    """Disable a member from Manage Profiles (session-signed; no second-person approval)."""
+    """Disable a member and delete biometric template (hardness parity)."""
     if not _session_has_internal("user-delete"):
         return jsonify({"error": "Forbidden. You do not have permission to disable users."}), 403
     try:
         member = data_service.get_member(member_id)
         if not member:
             return jsonify({"error": "Member not found"}), 404
+        target_username = (member.get("username") or "").strip()
+        if str(target_username).strip().upper() == data_service.FACTORY_USERNAME.upper():
+            return jsonify({"error": "The factory profile cannot be disabled."}), 403
         before_member = dict(member)
         cur = data_service.get_current_user() or {}
         disabled_by = str(cur.get("username") or cur.get("name") or "--").strip() or "--"
@@ -3185,15 +3221,23 @@ def disable_member_route(member_id):
             "username": disabled_by,
             "role": (cur.get("role") or "").strip() or "--",
         }
-        # Keep biometric template linked so disabled login can report Account disabled.
+        template_id = member.get("fingerprintTemplateId")
+        if template_id is not None:
+            deleted = biometric_service.delete_template(template_id)
+            if not deleted.get("ok"):
+                return jsonify({
+                    "error": deleted.get("error") or "Failed to delete fingerprint template from sensor",
+                    "templateId": template_id,
+                }), 400
+            data_service.clear_member_biometric(member_id)
         member = data_service.disable_member(member_id)
         _audit_event(
-            action="User disable",
+            action="User disabled",
             outcome="success",
             entity_type="member",
             entity_id=member_id,
             entity_name=member.get("username") or member.get("name") or "",
-            details="Account disabled",
+            details="Account disabled (biometric template removed)",
             target_user=member.get("username") or "",
             before=before_member,
             after=member,
@@ -3201,6 +3245,7 @@ def disable_member_route(member_id):
             extra={
                 "disabledBy": disabled_by,
                 "disabledUser": disabled_user,
+                "templateIdFreed": template_id,
             },
         )
         safe = data_service.sanitize_member_for_client(member) or dict(member)
@@ -3606,6 +3651,11 @@ def login():
                         entity_name="password",
                         details="Mandatory password reset required before login",
                         target_user=username,
+                        actor_override={
+                            "user": username or "--",
+                            "role": str(member.get("role") or "--").strip() or "--",
+                            "name": member.get("name") or username or "--",
+                        },
                     )
                     return jsonify(
                         {
@@ -3623,6 +3673,11 @@ def login():
                         entity_name="password",
                         details="Password expired - reset required",
                         target_user=username,
+                        actor_override={
+                            "user": username or "--",
+                            "role": str(member.get("role") or "--").strip() or "--",
+                            "name": member.get("name") or username or "--",
+                        },
                         extra={"passwordExpiry": expiry},
                     )
                     return jsonify({
@@ -3762,6 +3817,7 @@ def password_expired_reset():
         except Exception:
             pass
         safe_member = data_service.sanitize_member_for_client(updated_member) or dict(updated_member)
+        uname = str(updated_member.get("username") or username or "").strip() or "--"
         _audit_event(
             action="Password reset",
             outcome="success",
@@ -3770,6 +3826,11 @@ def password_expired_reset():
             entity_name=updated_member.get("username") or updated_member.get("name") or "",
             details="Password reset after expiry",
             target_user=updated_member.get("username") or "",
+            actor_override={
+                "user": uname,
+                "role": str((updated_member.get("role") if isinstance(updated_member, dict) else None) or (member.get("role") if isinstance(member, dict) else None) or "--").strip() or "--",
+                "name": (updated_member.get("name") if isinstance(updated_member, dict) else None) or uname,
+            },
         )
         return jsonify({"ok": True, "member": safe_member, "requireLogin": True}), 200
     except ValueError as e:
@@ -3823,6 +3884,7 @@ def mandatory_password_reset():
         user.pop("creationPasswordSalt", None)
         user.pop("creationPasswordHash", None)
         safe_user = data_service.sanitize_member_for_client(user) or user
+        uname = str(member.get("username") or "").strip() or "--"
         _audit_event(
             action="Password reset",
             outcome="success",
@@ -3831,6 +3893,11 @@ def mandatory_password_reset():
             entity_name=member.get("username") or member.get("name") or "",
             details="Mandatory password reset completed",
             target_user=member.get("username") or "",
+            actor_override={
+                "user": uname,
+                "role": str(member.get("role") or "--").strip() or "--",
+                "name": member.get("name") or uname,
+            },
         )
         return jsonify({"ok": True, "user": safe_user, "requireLogin": True}), 200
     except ValueError as e:
@@ -3854,6 +3921,15 @@ def login_biometric():
         template_id = identified.get("templateId")
         member = data_service.get_member_by_fingerprint_template(template_id)
         if not member:
+            try:
+                deleted = biometric_service.delete_template(int(template_id))
+                if deleted.get("ok"):
+                    app.logger.warning(
+                        "Removed orphaned biometric template %s with no member link",
+                        template_id,
+                    )
+            except Exception:
+                pass
             return jsonify({"error": "Fingerprint is not linked to any member account"}), 404
 
         username = member.get("username") or ""
@@ -3903,6 +3979,11 @@ def login_biometric():
                 entity_name="biometric",
                 details="Mandatory password reset required before login",
                 target_user=username,
+                actor_override={
+                    "user": username or "--",
+                    "role": str(member.get("role") or "--").strip() or "--",
+                    "name": member.get("name") or username or "--",
+                },
                 extra={"templateId": template_id},
             )
             return jsonify(
@@ -3923,6 +4004,11 @@ def login_biometric():
                     entity_name="biometric",
                     details="Password expired - reset required",
                     target_user=username,
+                    actor_override={
+                        "user": username or "--",
+                        "role": str(member.get("role") or "--").strip() or "--",
+                        "name": member.get("name") or username or "--",
+                    },
                     extra={"templateId": template_id, "passwordExpiry": expiry},
                 )
                 return jsonify({
