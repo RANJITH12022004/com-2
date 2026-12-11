@@ -3473,73 +3473,133 @@ def factory_reset():
         if not user or (user.get("role") or "").strip().lower() != "factory":
             return jsonify({"error": "Forbidden. Factory role required."}), 403
 
-        reset_by = (user.get("username") or user.get("name") or "Factory").strip()
         data_service.delete_session_power_audit_pending()
+
+        biometric_cleared = False
+        biometric_error = None
+        biometric_remaining = None
+        sensor_present = False
+        try:
+            sensor_present = bool(biometric_service.sensor_available())
+            bio_result = biometric_service.clear_all_templates()
+            if not isinstance(bio_result, dict):
+                bio_result = biometric_service.clear_templates()
+            biometric_cleared = bool(bio_result and bio_result.get("ok") and (
+                bio_result.get("cleared", True)
+            ))
+            if bio_result:
+                biometric_remaining = bio_result.get("templatesRemaining")
+                if not biometric_cleared:
+                    biometric_error = bio_result.get("error") or "Failed to clear biometric templates"
+                    app.logger.error("Factory reset: biometric clear failed: %s", biometric_error)
+                else:
+                    app.logger.info("Factory reset: biometric templates cleared")
+        except Exception as bio_err:
+            biometric_error = str(bio_err)
+            app.logger.warning("Factory reset: biometric clear skipped: %s", bio_err)
+
+        if sensor_present and not biometric_cleared:
+            return jsonify({
+                "success": False,
+                "error": "Factory reset aborted: fingerprint sensor still holds old templates. {}".format(
+                    biometric_error or "Clear the sensor and retry."
+                ),
+                "biometricTemplatesCleared": False,
+                "biometricTemplatesRemaining": biometric_remaining,
+                "biometricClearError": biometric_error,
+            }), 500
+
         result = data_service.factory_reset()
         _clear_all_enroll_sessions()
-
-        audit_removed = audit_service.clear_all_entries()
-        audit_remaining = audit_service.entry_count()
-        stale_audit_removed = audit_service.remove_stale_local_audit_database(APP_ROOT)
-
-        biometric_result = {"ok": False, "cleared": False, "templatesRemaining": None}
-        biometric_cleared = False
-        try:
-            biometric_result = biometric_service.clear_all_templates()
-            biometric_cleared = bool(biometric_result.get("ok") and biometric_result.get("cleared"))
-            if not biometric_cleared:
-                app.logger.warning(
-                    "Factory reset: biometric templates not fully cleared: %s",
-                    biometric_result.get("error") or biometric_result,
-                )
-        except Exception as bio_err:
-            app.logger.warning("Factory reset: biometric clear failed: %s", bio_err)
-            biometric_result = {"ok": False, "cleared": False, "error": str(bio_err)}
-
         data_service.touch_app_clean_stop_flag()
 
+        audit_db_dirs = []
+        try:
+            audit_db_dirs = [pathlib.Path(p) for p in (result.get("auditDbDirs") or [])]
+        except Exception:
+            audit_db_dirs = []
+        if not audit_db_dirs:
+            try:
+                audit_db_dirs = list(data_service.all_known_audit_db_dirs())
+            except Exception:
+                audit_db_dirs = [AUDIT_DB_DIR]
+
+        audit_removed = audit_service.clear_all_entries(extra_db_dirs=audit_db_dirs)
+        audit_remaining = audit_service.entry_count()
+        if audit_remaining > 0:
+            audit_removed += audit_service.clear_all_entries(extra_db_dirs=audit_db_dirs)
+            audit_remaining = audit_service.entry_count()
+        try:
+            audit_service.remove_stale_local_audit_database(APP_ROOT)
+        except Exception:
+            pass
+
+        # Clear datetime on every known storage root (USB + SD), not only active path.
+        for storage_dir in data_service.all_known_storage_dirs():
+            dt_path = storage_dir / "datetime.json"
+            if dt_path.exists():
+                try:
+                    dt_path.unlink()
+                except Exception:
+                    pass
         if DATETIME_STORAGE.exists():
             try:
                 DATETIME_STORAGE.unlink()
             except Exception:
                 pass
 
-        audit_time = _audit_time_fields()
-        audit_service.log_structured_event(
-            user="SYSTEM",
-            role="System",
-            action="Factory reset",
-            details="Operational data erased; factory settings preserved",
-            event_type="system",
-            outcome="success" if audit_remaining == 0 else "partial",
-            request_source="POST /api/data/factory-reset",
-            target_user=reset_by,
-            extra={
-                "deleted": result.get("deleted"),
-                "auditRowsRemoved": audit_removed,
-                "auditRowsRemaining": audit_remaining,
-                "staleAuditDbRemoved": stale_audit_removed,
-                "biometricTemplatesCleared": biometric_cleared,
-                "biometricTemplatesRemaining": biometric_result.get("templatesRemaining"),
-            },
-            timestamp_ms=audit_time.get("timestamp_ms"),
-            date_time=audit_time.get("date_time"),
-        )
+        leftover_members = []
+        try:
+            leftover_members = data_service.list_members() or []
+        except Exception:
+            leftover_members = []
+        if leftover_members:
+            app.logger.error(
+                "Factory reset: %s member(s) still present after wipe — forcing second wipe",
+                len(leftover_members),
+            )
+            try:
+                data_service.wipe_members_storage()
+                leftover_members = data_service.list_members() or []
+            except Exception:
+                app.logger.exception("Factory reset: second members wipe failed")
+
+        leftover_reports = 0
+        try:
+            leftover_reports = len(data_service._load_reports_raw() or [])
+            if leftover_reports > 0:
+                app.logger.error(
+                    "Factory reset: %s report(s) still present after wipe — forcing empty on all roots",
+                    leftover_reports,
+                )
+                for storage_dir in data_service.all_known_storage_dirs():
+                    try:
+                        data_service._save_json_file(storage_dir / "reports.json", [], allow_empty=True)
+                    except Exception:
+                        pass
+                leftover_reports = len(data_service._load_reports_raw() or [])
+        except Exception:
+            app.logger.exception("Factory reset: leftover reports verification failed")
 
         return jsonify({
             "success": True,
             "deleted": result["deleted"],
             "auditRowsRemoved": audit_removed,
             "auditRowsRemaining": audit_remaining,
-            "staleAuditDbRemoved": stale_audit_removed,
             "biometricTemplatesCleared": biometric_cleared,
-            "biometricTemplatesRemaining": biometric_result.get("templatesRemaining"),
-            "biometricError": biometric_result.get("error"),
+            "biometricTemplatesRemaining": biometric_remaining,
+            "biometricClearError": biometric_error,
+            "biometricError": biometric_error,
+            "membersRemaining": len(leftover_members),
+            "reportsRemaining": leftover_reports,
             "requiresLogin": True,
+            "settings": result.get("factorySettings") or {},
+            "preservedFactorySettings": bool(result.get("preservedFactorySettings")),
         }), 200
     except Exception as e:
         app.logger.exception("Error during factory reset")
         return jsonify({"error": str(e)}), 500
+
 
 
 # =================== DATA: AUTH ==========================

@@ -11501,21 +11501,27 @@ function clearClientStateAfterFactoryReset() {
 
 function showFactoryResetConfirm() {
     showConfirmModal(
-        'Are you sure you want to factory reset? This will permanently delete all reports, recipes, users, audit trails, and fingerprint enrollments. Factory settings (company/model/serial) are kept. This cannot be undone.',
+        'Are you sure you want to factory reset? This will permanently delete all reports, recipes, users, audit trails, and fingerprint enrollments from this machine (sensor, SD, and internal pen drive). Factory settings (company/model/serial) are kept. This cannot be undone.',
         'Factory Reset'
     ).then(function (ok) {
         if (!ok) return;
         apiRequest((API_BASE || '') + '/api/data/factory-reset', { method: 'POST', body: {} })
             .then(function (result) {
                 clearClientStateAfterFactoryReset();
-                var msg = 'Factory reset completed. All reports, recipes, users, and audit trails have been erased.';
+                var msg = 'Factory reset completed. All reports, recipes, users, audit trails, and fingerprint enrollments have been deleted from sensor, SD, and internal storage.';
                 if (result && result.auditRowsRemaining > 0) {
                     msg += ' Warning: some audit rows could not be removed.';
                 }
+                if (result && result.reportsRemaining > 0) {
+                    msg += ' Warning: ' + result.reportsRemaining + ' report(s) could not be cleared — retry factory reset.';
+                }
+                if (result && result.membersRemaining > 0) {
+                    msg += ' Warning: ' + result.membersRemaining + ' user(s) could not be cleared — retry factory reset.';
+                }
                 if (result && result.biometricTemplatesCleared === false) {
                     msg += ' Warning: fingerprint templates may still be present on the sensor.';
-                    if (result.biometricError) {
-                        msg += ' ' + result.biometricError;
+                    if (result.biometricError || result.biometricClearError) {
+                        msg += ' ' + (result.biometricError || result.biometricClearError);
                     }
                 }
                 showAppModal(msg, 'Factory Reset');

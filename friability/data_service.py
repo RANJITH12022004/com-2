@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import hmac
 import json
+import logging
 import os
 import pathlib
 import secrets
@@ -17,6 +18,9 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, List, Any
 
 import rbac_service
+
+_log = logging.getLogger(__name__)
+_logger = _log
 
 _config = {}
 _storage_dir = None
@@ -304,26 +308,29 @@ def _mirror_members_safety_copy(raw: bytes) -> None:
 
 
 
-def _save_json_file(filepath: pathlib.Path, data):
+def _save_json_file(filepath: pathlib.Path, data, allow_empty: bool = False):
     """Replace JSON in place. Never truncate the destination first (FAT power loss leaves a 0-byte file)."""
-    _save_json_file_durable(filepath, data)
+    _save_json_file_durable(filepath, data, allow_empty=allow_empty)
 
 
-def _save_json_file_durable(filepath: pathlib.Path, data):
+def _save_json_file_durable(filepath: pathlib.Path, data, allow_empty: bool = False):
     """Atomic replace + fsync so sudden power loss keeps the last complete JSON file.
 
     Each write uses its own temp name. Sharing one test_run.json.tmp across the
     overlapping checkpoint requests from the kiosk UI deletes the temp file
     before replace and leaves a 0-byte checkpoint, which power-cut recovery skips.
+
+    ``allow_empty=True`` is only for intentional factory-reset wipes. Normal
+    saves still refuse empty members/factorySettings overwrites (NEVER_EMPTY).
     """
     filepath = pathlib.Path(filepath)
     filepath.parent.mkdir(parents=True, exist_ok=True)
-    # Refuse wiping protected CFR stores (members) with empty payloads.
-    if filepath.name in _NEVER_EMPTY_OVERWRITE and _is_empty_payload(data):
+    # Refuse wiping protected CFR stores (members) with empty payloads — unless factory reset.
+    if (not allow_empty) and filepath.name in _NEVER_EMPTY_OVERWRITE and _is_empty_payload(data):
         existing = _load_json_file(filepath, default=None)
         if _has_protected_records(existing):
             raise ValueError("Refusing to erase {} on USB (CFR store)".format(filepath.name))
-    if filepath.name == "members.json" and isinstance(data, list):
+    if (not allow_empty) and filepath.name == "members.json" and isinstance(data, list):
         existing = _load_json_file(filepath, default=None)
         old_links = _members_biometric_link_count(existing)
         new_links = _members_biometric_link_count(data)
@@ -1439,98 +1446,386 @@ def enable_member(member_id: int) -> Dict[str, Any]:
     return m
 
 
-def factory_reset() -> Dict[str, Any]:
-    """Delete all operational data. Preserves factorySettings.json only."""
-    recipes_path = _get_storage_path("recipes.json")
-    reports_path = _get_storage_path("reports.json")
-    members_path = _get_storage_path("members.json")
-    test_run_path = _get_storage_path("test_run.json")
-    recipes = _load_json_file(recipes_path, default=[])
-    reports = _load_json_file(reports_path, default=[])
-    members = _load_json_file(members_path, default=[])
-    n_recipes = len(recipes) if isinstance(recipes, list) else 0
-    n_reports = len(reports) if isinstance(reports, list) else 0
-    n_members = len(members) if isinstance(members, list) else 0
-    _save_json_file(recipes_path, [])
-    _save_json_file(reports_path, [])
-    _save_json_file(members_path, [])
-    n_report_files = 0
-    if _reports_dir and _reports_dir.exists():
-        for f in list(_reports_dir.iterdir()):
+_FACTORY_RESET_EMPTY_JSON = {
+    "recipes.json": [],
+    "reports.json": [],
+    "members.json": [],
+    "users.json": [],
+    "userGroups.json": [],
+}
+_FACTORY_RESET_DELETE_FILES = (
+    "members.json.bak",
+    "userGroups.json.bak",
+    "recipes.json.bak",
+    "reports.json.bak",
+    "users.json.bak",
+    "test_run.json",
+    "test_run.json.bak",
+    "datetime.json",
+    "current_user.json",
+    "currentUser.json",
+    "session_power_audit_pending.json",
+    "app_clean_stop.flag",
+    "audit_entries.json",
+    "audit_log.json",
+    "audit_export.json",
+    "report_export_schedule.json",
+    "audit_export_schedule.json",
+    "disabled_recipes.json",
+)
+_FACTORY_IDENTITY_KEYS = (
+    "companyName",
+    "companyLocation",
+    "serialNo",
+    "modelNo",
+    "instrumentId",
+    "installationDate",
+    "installedBy",
+    "firmware",
+)
+
+
+def _unique_paths(paths: List[pathlib.Path]) -> List[pathlib.Path]:
+    seen = set()
+    out: List[pathlib.Path] = []
+    for raw in paths:
+        p = pathlib.Path(raw)
+        try:
+            key = str(p.resolve())
+        except OSError:
+            key = str(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+    return out
+
+
+def _internal_usb_root() -> pathlib.Path:
+    return pathlib.Path(os.environ.get("INTERNAL_USB_PATH", "/media/usb_internal"))
+
+
+def _app_root_path() -> pathlib.Path:
+    raw = (_config.get("APP_ROOT") if _config else None) or os.environ.get("APP_ROOT") or "/opt/friability"
+    return pathlib.Path(raw)
+
+
+def all_known_storage_dirs() -> List[pathlib.Path]:
+    """Every storage tree that may hold friability JSON (product USB + legacy USB + SD)."""
+    dirs: List[pathlib.Path] = []
+    if _storage_dir is not None:
+        dirs.append(_storage_dir)
+    dirs.append(_app_root_storage_dir())
+    usb = _internal_usb_root()
+    dirs.append(usb / "friability" / "storage")
+    dirs.append(usb / "storage")
+    configured = (_config.get("STORAGE_DIR") if _config else None) or os.environ.get("STORAGE_DIR")
+    if configured:
+        dirs.append(pathlib.Path(configured))
+    return _unique_paths(dirs)
+
+
+def all_known_reports_dirs() -> List[pathlib.Path]:
+    dirs: List[pathlib.Path] = []
+    if _reports_dir is not None:
+        dirs.append(_reports_dir)
+    app_root = _app_root_path()
+    dirs.append(app_root / "reports")
+    usb = _internal_usb_root()
+    dirs.append(usb / "friability" / "reports")
+    dirs.append(usb / "reports")
+    for raw in (
+        os.environ.get("REPORTS_DIR"),
+        (_config.get("REPORTS_DIR") if _config else None),
+    ):
+        if raw:
+            dirs.append(pathlib.Path(raw))
+    return _unique_paths(dirs)
+
+
+def all_known_audit_db_dirs() -> List[pathlib.Path]:
+    dirs: List[pathlib.Path] = []
+    app_root = _app_root_path()
+    dirs.append(app_root / "db")
+    usb = _internal_usb_root()
+    dirs.append(usb / "friability" / "db")
+    dirs.append(usb / "db")
+    for raw in (
+        os.environ.get("AUDIT_DB_DIR"),
+        (_config.get("AUDIT_DB_DIR") if _config else None),
+    ):
+        if raw:
+            dirs.append(pathlib.Path(raw))
+    for storage_dir in all_known_storage_dirs():
+        dirs.append(storage_dir.parent / "db")
+    return _unique_paths(dirs)
+
+
+def _nonempty_factory_text(value: Any) -> bool:
+    if value is None:
+        return False
+    text = str(value).strip()
+    if not text:
+        return False
+    return text.upper() not in ("N/A", "NA", "--")
+
+
+def _factory_identity_score(data: Dict[str, Any]) -> int:
+    if not isinstance(data, dict):
+        return -1
+    return sum(10 for key in _FACTORY_IDENTITY_KEYS if _nonempty_factory_text(data.get(key)))
+
+
+def _collect_factory_settings_to_preserve() -> Dict[str, Any]:
+    """Keep entered factory identity (name, serial, model, etc.) across reset."""
+    copies: List[Dict[str, Any]] = []
+    for root in all_known_storage_dirs():
+        path = root / "factorySettings.json"
+        data = _load_json_file(path, default={})
+        if isinstance(data, dict) and data:
+            copies.append(dict(data))
+    live = get_factory_settings()
+    if isinstance(live, dict) and live:
+        copies.append(dict(live))
+    if not copies:
+        return {}
+    merged: Dict[str, Any] = {}
+    for copy in sorted(copies, key=_factory_identity_score):
+        merged.update(copy)
+    for copy in sorted(copies, key=_factory_identity_score, reverse=True):
+        for key in _FACTORY_IDENTITY_KEYS:
+            if _nonempty_factory_text(copy.get(key)) and not _nonempty_factory_text(merged.get(key)):
+                merged[key] = str(copy.get(key)).strip()
+    return merged
+
+
+def _wipe_storage_tree(storage_dir: pathlib.Path, preserved_settings: Dict[str, Any], stats: Dict[str, int]) -> None:
+    """Empty operational JSON on one storage root; keep/rewrite factorySettings only."""
+    if not storage_dir.is_dir():
+        try:
+            storage_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return
+    for name, empty in _FACTORY_RESET_EMPTY_JSON.items():
+        path = storage_dir / name
+        before = _load_json_file(path, default=[]) if path.is_file() else []
+        if name == "recipes.json" and isinstance(before, list):
+            stats["recipes"] += len(before)
+        elif name == "reports.json" and isinstance(before, list):
+            stats["reports"] += len(before)
+        elif name == "members.json" and isinstance(before, list):
+            stats["members"] += len(before)
+        try:
+            _save_json_file(path, empty, allow_empty=True)
+        except Exception as e:
+            _log.error("factory reset: failed to empty %s: %s", path, e)
+        bak = path.with_suffix(path.suffix + ".bak")
+        try:
+            if bak.is_file():
+                bak.unlink()
+        except OSError:
+            pass
+    try:
+        for bak in storage_dir.glob("*.json.bak"):
+            try:
+                bak.unlink()
+            except OSError:
+                pass
+        for orphan in storage_dir.glob("*.json*"):
+            name = orphan.name
+            if ".wiped_" in name or ".empty_" in name or name.endswith(".tmp"):
+                try:
+                    orphan.unlink()
+                except OSError:
+                    pass
+        # Drop safety mirror so empty members cannot be resurrected after reset.
+        safety = storage_dir / "safety" / "members.safety.json"
+        if safety.is_file():
+            try:
+                safety.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+    for name in _FACTORY_RESET_DELETE_FILES:
+        path = storage_dir / name
+        if path.is_file():
+            try:
+                path.unlink()
+                stats["storageFiles"] += 1
+            except Exception:
+                pass
+    if preserved_settings:
+        try:
+            _save_json_file(storage_dir / "factorySettings.json", preserved_settings, allow_empty=False)
+        except Exception as e:
+            _log.error("factory reset: failed to rewrite factorySettings in %s: %s", storage_dir, e)
+
+
+def _wipe_reports_tree(reports_dir: pathlib.Path, stats: Dict[str, int]) -> None:
+    if not reports_dir.is_dir():
+        return
+    for f in list(reports_dir.iterdir()):
+        if f.is_file():
+            try:
+                f.unlink()
+                stats["reportFiles"] += 1
+            except Exception:
+                pass
+
+
+def _wipe_export_staging_dir() -> int:
+    """Clear local export staging (not external customer pendrives)."""
+    removed = 0
+    candidates = [
+        _app_root_path() / "export",
+        pathlib.Path(os.environ.get("EXPORT_USB_PATH", "")) if os.environ.get("EXPORT_USB_PATH") else None,
+    ]
+    for export_dir in candidates:
+        if export_dir is None or not export_dir.is_dir():
+            continue
+        try:
+            resolved = export_dir.resolve()
+        except OSError:
+            resolved = export_dir
+        resolved_s = str(resolved)
+        if resolved_s.startswith("/media/") and "/usb_internal" not in resolved_s:
+            continue
+        for f in list(export_dir.rglob("*")):
             if f.is_file():
                 try:
                     f.unlink()
-                    n_report_files += 1
+                    removed += 1
                 except Exception:
                     pass
-    n_storage_files = 0
-    for extra_name in (
-        "test_run.json",
-        "datetime.json",
-        "audit_entries.json",
-        "audit_log.json",
-        "audit_export.json",
-        "disabled_recipes.json",
-        "current_user.json",
-        "session_power_audit_pending.json",
-    ):
-        extra_path = _get_storage_path(extra_name)
-        if extra_path.exists():
+    return removed
+
+
+def wipe_members_storage() -> int:
+    """Factory-reset wipe of all members copies (USB, bak, SD, safety). Returns prior count."""
+    prior_path = _get_storage_path("members.json")
+    prior = _load_json_file(prior_path, default=[])
+    n = len(prior) if isinstance(prior, list) else 0
+    for storage_dir in all_known_storage_dirs():
+        path = storage_dir / "members.json"
+        try:
+            storage_dir.mkdir(parents=True, exist_ok=True)
+            _save_json_file(path, [], allow_empty=True)
+        except Exception as e:
+            _log.error("factory reset: members wipe failed for %s: %s", path, e)
+        for victim in (
+            path.with_suffix(path.suffix + ".bak"),
+            storage_dir / "safety" / "members.safety.json",
+        ):
             try:
-                extra_path.unlink()
-                n_storage_files += 1
-            except Exception:
+                if victim.is_file():
+                    victim.unlink()
+            except OSError:
                 pass
-    clear_current_user()
-    ug_path = _get_storage_path("userGroups.json")
+        try:
+            for p in storage_dir.glob("members.json*"):
+                name = p.name
+                if name == "members.json":
+                    continue
+                if ".wiped_" in name or ".empty_" in name or name.endswith(".tmp"):
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    # Explicit APP_ROOT safety path (list_members recovery source).
     try:
-        _save_json_file(ug_path, [])
-    except Exception:
+        safety = _app_root_storage_dir() / "safety" / "members.safety.json"
+        if safety.is_file():
+            safety.unlink()
+    except OSError:
         pass
-    try:
-        ug_bak = ug_path.with_suffix(ug_path.suffix + ".bak")
-        if ug_bak.exists():
-            ug_bak.unlink()
-    except Exception:
-        pass
-    delete_session_power_audit_pending()
+    return n
+
+
+def factory_reset() -> Dict[str, Any]:
+    """Delete all operational data on every known storage tree (hardness parity).
+
+    Clears reports/recipes/users on product USB, legacy USB, and APP_ROOT mirrors
+    so recovery helpers cannot resurrect emptied lists. Preserves factorySettings
+    identity fields only.
+    """
+    preserved_settings = _collect_factory_settings_to_preserve()
+    stats = {
+        "recipes": 0,
+        "reports": 0,
+        "members": 0,
+        "reportFiles": 0,
+        "storageFiles": 0,
+        "storageRoots": 0,
+        "reportRoots": 0,
+        "exportFiles": 0,
+    }
     try:
         clear_report_export_schedule()
     except Exception:
         pass
-    clean_flag = _get_storage_path(_APP_CLEAN_STOP_FLAG)
-    if clean_flag.exists():
+    try:
+        stats["members"] = wipe_members_storage()
+    except Exception as e:
+        _log.error("factory reset: wipe_members_storage failed: %s", e)
+
+    for storage_dir in all_known_storage_dirs():
+        _wipe_storage_tree(storage_dir, preserved_settings, stats)
+        stats["storageRoots"] += 1
+
+    for filename in ("reports.json", "recipes.json", "members.json", "userGroups.json"):
+        for storage_dir in all_known_storage_dirs():
+            path = storage_dir / filename
+            try:
+                storage_dir.mkdir(parents=True, exist_ok=True)
+                _save_json_file(path, [], allow_empty=True)
+                bak = path.with_suffix(path.suffix + ".bak")
+                if bak.is_file():
+                    bak.unlink()
+            except Exception as e:
+                _log.error("factory reset: force-empty %s failed: %s", path, e)
+
+    for reports_dir in all_known_reports_dirs():
+        _wipe_reports_tree(reports_dir, stats)
+        stats["reportRoots"] += 1
+
+    stats["exportFiles"] = _wipe_export_staging_dir()
+
+    clear_current_user()
+    delete_session_power_audit_pending()
+
+    mirror_checkpoint = _app_root_path() / "storage" / "test_run.json"
+    if mirror_checkpoint.is_file():
         try:
-            clean_flag.unlink()
+            mirror_checkpoint.unlink()
+            stats["storageFiles"] += 1
         except Exception:
             pass
-    try:
-        clear_test_run_data()
-        n_storage_files += 1
-    except Exception:
-        if test_run_path.exists():
+
+    if preserved_settings:
+        try:
+            save_factory_settings(preserved_settings)
+        except Exception as e:
+            _log.error("factory reset: save_factory_settings failed: %s", e)
+        saved = get_factory_settings()
+        for storage_dir in all_known_storage_dirs():
             try:
-                test_run_path.unlink()
-                n_storage_files += 1
+                storage_dir.mkdir(parents=True, exist_ok=True)
+                _save_json_file(storage_dir / "factorySettings.json", saved)
             except Exception:
                 pass
-    # Stale APP_ROOT session leftovers must not survive a factory reset.
-    try:
-        for name in ("current_user.json", "session_power_audit_pending.json", "app_clean_stop.flag"):
-            p = _app_root_storage_dir() / name
-            if p.exists():
-                p.unlink()
-    except Exception:
-        pass
+
     return {
-        "deleted": {
-            "recipes": n_recipes,
-            "reports": n_reports,
-            "members": n_members,
-            "reportFiles": n_report_files,
-            "storageFiles": n_storage_files,
-        }
+        "deleted": stats,
+        "preservedFactorySettings": bool(preserved_settings),
+        "factorySettings": dict(get_factory_settings() if preserved_settings else {}),
+        "auditDbDirs": [str(p) for p in all_known_audit_db_dirs()],
+        "storageDirs": [str(p) for p in all_known_storage_dirs()],
+        "reportsDirs": [str(p) for p in all_known_reports_dirs()],
     }
+
 
 
 # =================== FACTORY SETTINGS ==========================
@@ -1924,6 +2219,14 @@ def _save_report_export_schedule(data: Dict[str, Any]) -> None:
 
 
 def clear_report_export_schedule() -> None:
+    """Remove pending report export purge schedule on every known storage root."""
+    for storage_dir in all_known_storage_dirs():
+        path = storage_dir / REPORT_EXPORT_SCHEDULE_FILE
+        if path.is_file():
+            try:
+                path.unlink()
+            except Exception:
+                pass
     path = _report_export_schedule_path()
     if path.exists():
         try:

@@ -5,6 +5,7 @@ Append-only audit trail: log_event, list_entries with filters.
 """
 
 import json
+import os
 import logging
 import pathlib
 import sqlite3
@@ -686,17 +687,63 @@ def remove_stale_local_audit_database(app_root: pathlib.Path) -> bool:
         return False
 
 
-def clear_all_entries() -> int:
-    """Delete the entire audit trail (DB + legacy/export files). Used by factory reset."""
+def _wipe_audit_db_dir(db_dir: pathlib.Path) -> None:
+    """Delete audit_log.db (+ WAL/SHM/bak) under one directory."""
+    if not db_dir:
+        return
+    try:
+        db_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        if not db_dir.is_dir():
+            return
+    try:
+        for path in list(db_dir.glob("audit_log.db*")):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def clear_all_entries(extra_db_dirs: Optional[List[pathlib.Path]] = None) -> int:
+    """Delete the entire audit trail (DB + legacy/export files). Used by factory reset.
+
+    When ``extra_db_dirs`` is provided (USB + SD layouts), wipe audit DB artifacts
+    in every directory so a stale mirror cannot resurrect entries.
+    """
     with _audit_lock:
         before = entry_count()
+        try:
+            clear_audit_export_schedule()
+        except Exception:
+            pass
         _remove_audit_legacy_files()
-        clear_audit_export_schedule()
         try:
             _destroy_audit_database()
         except Exception as exc:
             _logger.exception("Failed to destroy audit database during factory reset: %s", exc)
         _remove_audit_legacy_files()
+        _remove_audit_db_artifacts()
+
+        seen = set()
+        dirs: List[pathlib.Path] = []
+        if _db_dir is not None:
+            dirs.append(_db_dir)
+        for raw in extra_db_dirs or []:
+            if raw:
+                dirs.append(pathlib.Path(raw))
+        for db_dir in dirs:
+            try:
+                key = str(db_dir.resolve())
+            except OSError:
+                key = str(db_dir)
+            if key in seen:
+                continue
+            seen.add(key)
+            _wipe_audit_db_dir(db_dir)
+
         remaining = entry_count()
         if remaining > 0:
             _logger.warning(
@@ -707,7 +754,9 @@ def clear_all_entries() -> int:
                 _destroy_audit_database()
             except Exception as exc:
                 _logger.exception("Forced audit database recreate failed: %s", exc)
+        _ensure_db_schema()
         return before
+
 
 
 def clear_entries_before(cutoff_ms: Optional[int]) -> int:
@@ -924,12 +973,34 @@ def _save_audit_export_schedule(data: Dict[str, Any]) -> None:
 
 
 def clear_audit_export_schedule() -> None:
+    """Remove pending audit export purge schedule (factory reset)."""
     path = _audit_export_schedule_path()
     if path and path.exists():
         try:
             path.unlink()
         except Exception:
             pass
+    # Also clear schedule copies under alternate storage roots when present.
+    roots = []
+    if _storage_dir:
+        roots.extend([_storage_dir, _storage_dir.parent / "storage", _storage_dir.parent / "friability" / "storage"])
+    app_root = pathlib.Path(os.environ.get("APP_ROOT", "/opt/friability"))
+    roots.append(app_root / "storage")
+    seen = set()
+    for root in roots:
+        try:
+            key = str(root.resolve())
+        except OSError:
+            key = str(root)
+        if key in seen:
+            continue
+        seen.add(key)
+        alt = root / AUDIT_EXPORT_SCHEDULE_FILE
+        if alt.is_file():
+            try:
+                alt.unlink()
+            except Exception:
+                pass
 
 
 def stage_audit_export_pending(
