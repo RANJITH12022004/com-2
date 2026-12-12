@@ -2359,6 +2359,10 @@ function showAppContainer() {
     }, 0);
     if (window.currentUser && (window.currentUser.username || window.currentUser.name)) {
         ensureAutoLogoutWatcher();
+        // Load factory auto-logout minutes after every session entry (password/biometric/login).
+        if (typeof loadAndApplyFactoryAutoLogoutAfterLogin === 'function') {
+            loadAndApplyFactoryAutoLogoutAfterLogin();
+        }
     }
 }
 
@@ -3342,6 +3346,24 @@ var factoryAutoLogoutMinutes = 0;
 var _autoLogoutLastActivityMs = 0;
 var _autoLogoutIntervalId = null;
 var _autoLogoutListenersAttached = false;
+
+
+function loadAndApplyFactoryAutoLogoutAfterLogin() {
+    // Hardness parity: autoLogoutMinutes is only stored in factory settings.
+    // Without this fetch after login/session entry, factoryAutoLogoutMinutes stays 0
+    // and ensureAutoLogoutWatcher() no-ops — common after power restart (forced re-login).
+    try {
+        var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+        fetch(base + '/api/data/factory-settings').then(function (r) {
+            return r.ok ? r.json() : null;
+        }).then(function (data) {
+            var settings = (data && (data.settings || data)) || null;
+            if (settings && typeof applyFactoryAutoLogoutSetting === 'function') {
+                applyFactoryAutoLogoutSetting(settings);
+            }
+        }).catch(function () {});
+    } catch (e) {}
+}
 
 function applyFactoryAutoLogoutSetting(settings) {
     var raw = settings && settings.autoLogoutMinutes != null ? settings.autoLogoutMinutes : 0;
