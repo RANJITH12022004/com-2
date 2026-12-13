@@ -520,6 +520,57 @@ def archive_disabled_recipe(
     return True
 
 
+def restore_disabled_recipe(recipe_id: int) -> Optional[Dict[str, Any]]:
+    """Move a recipe from disabled_recipes.json back to active recipes.json.
+
+    Preserves the archived record fields; clears disable metadata. Does not
+    invent recipe content. Returns the restored recipe or None if missing.
+    """
+    rid = _norm_recipe_id(recipe_id)
+    if rid is None:
+        return None
+    path = _get_storage_path("disabled_recipes.json")
+    disabled = list_disabled_recipes()
+    entry = None
+    remaining = []
+    for d in disabled:
+        if _norm_recipe_id(d.get("id")) == rid:
+            entry = dict(d)
+        else:
+            remaining.append(d)
+    if entry is None:
+        return None
+    # Refuse restore if an active recipe already uses this id (no overwrite).
+    for r in list_recipes():
+        if _norm_recipe_id(r.get("id")) == rid:
+            raise ValueError("Cannot enable recipe: an active recipe already uses this id.")
+    for key in (
+        "disabledAt",
+        "disabledBy",
+        "disabledByUsername",
+        "disableApprovedBy",
+        "disableApprovedByUsername",
+        "disableApprovalRemarks",
+        "enableApprovedBy",
+        "enableApprovedByUsername",
+        "enableApprovalRemarks",
+    ):
+        entry.pop(key, None)
+    entry["id"] = rid
+    entry["status"] = "active"
+    recipes_path = _get_storage_path("recipes.json")
+    recipes = list_recipes()
+    recipes.append(entry)
+    _save_json_file(recipes_path, recipes)
+    _save_json_file(path, remaining)
+    return entry
+
+
+def enable_recipe(recipe_id: int) -> Optional[Dict[str, Any]]:
+    """Compatibility alias used by enable API (hardness parity)."""
+    return restore_disabled_recipe(recipe_id)
+
+
 def _load_user_groups_raw() -> list:
     path = _get_storage_path("userGroups.json")
     data = _load_json_file(path, default={"groups": []})

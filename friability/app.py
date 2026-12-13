@@ -1194,12 +1194,20 @@ def _approval_verifier_eligible_for_recipe(verifier: dict) -> bool:
 
 
 def _approval_verifier_eligible_for_recipe_disable(verifier: dict) -> bool:
-    """Recipe disable: verifier must have recipe management permission (Factory bypass)."""
+    """Recipe disable: recipe-approve OR recipe-manage (Factory bypass). Hardness parity."""
     vm = _approval_verifier_member(verifier)
     role = str(vm.get("role") or "").strip().lower()
     if role == "factory":
         return True
-    return rbac_service.member_has_internal(vm, "recipe-manage")
+    return (
+        rbac_service.member_has_internal(vm, "recipe-approve")
+        or rbac_service.member_has_internal(vm, "recipe-manage")
+    )
+
+
+def _approval_verifier_eligible_for_recipe_enable(verifier: dict) -> bool:
+    """Recipe enable: recipe-approve OR recipe-manage (Factory bypass). Hardness parity."""
+    return _approval_verifier_eligible_for_recipe_disable(verifier)
 
 
 def _report_approval_internal_key(report_type: str) -> str:
@@ -2022,8 +2030,17 @@ def _consume_approval_verify_token(expected_purpose):
         if not _verifier_payload_has_internal(payload, "recipe-approve"):
             return None, "Verifier does not have recipe approval permission."
     elif exp == "recipe_disable":
-        if not _verifier_payload_has_internal(payload, "recipe-manage"):
-            return None, "Verifier does not have recipe management permission."
+        if not (
+            _verifier_payload_has_internal(payload, "recipe-manage")
+            or _verifier_payload_has_internal(payload, "recipe-approve")
+        ):
+            return None, "Verifier does not have recipe approval or recipe management permission."
+    elif exp == "recipe_enable":
+        if not (
+            _verifier_payload_has_internal(payload, "recipe-manage")
+            or _verifier_payload_has_internal(payload, "recipe-approve")
+        ):
+            return None, "Verifier does not have recipe approval or recipe management permission."
     elif exp == "user_admin":
         if not _verifier_payload_has_internal(payload, "user-manage"):
             return None, "Verifier does not have profile management permission."
@@ -2257,7 +2274,7 @@ def update_recipe(recipe_id):
 def delete_recipe(recipe_id):
     try:
         gate = _require_any_session_internal(
-            ["recipe-manage", "recipe-delete", "disable-recipes", "recipe-enable"],
+            ["recipe-manage", "recipe-delete", "disable-recipes", "recipe-enable", "recipe-approve"],
             "Forbidden. You do not have permission to disable recipes.",
         )
         if gate:
@@ -2312,6 +2329,81 @@ def delete_recipe(recipe_id):
         return jsonify({"error": "Recipe not found"}), 404
     except Exception as e:
         app.logger.exception("Error disabling recipe")
+        return jsonify({"error": str(e)}), 500
+
+
+
+@app.route("/api/data/recipes/<int:recipe_id>/enable", methods=["POST"])
+def enable_recipe(recipe_id):
+    """Re-enable a disabled recipe; non-factory requires recipe_enable approval
+    (verifier must hold recipe-approve or recipe-manage). Hardness parity."""
+    try:
+        gate = _require_any_session_internal(
+            ["recipe-delete", "disable-recipes", "recipe-enable", "recipe-manage", "recipe-approve"],
+            "Forbidden. You do not have permission to enable recipes.",
+        )
+        if gate:
+            return gate
+        body = request.get_json(force=True, silent=True) or {}
+        remarks = (body.get("remarks") or body.get("enableApprovalRemarks") or "").strip()
+        cur = data_service.get_current_user() or {}
+        role = _effective_request_role()
+        verified_role = ""
+        if role == "factory":
+            display_name = (request.headers.get("X-User-Name") or "").strip() or (
+                (cur.get("name") or cur.get("username") or "Factory").strip()
+            )
+            username_raw = (
+                (request.headers.get("X-User-Username") or "").strip()
+                or (cur.get("username") or "").strip()
+                or display_name
+            )
+            verified_role = "factory"
+            approver_line = "{} ({})".format(display_name, _display_role_label("factory"))
+            approver_username = _norm_username(username_raw)
+        else:
+            verified, verify_err = _consume_approval_verify_token("recipe_enable")
+            if verify_err:
+                return jsonify({"error": verify_err}), 401
+            verified_name = (verified.get("name") or verified.get("username") or "—").strip()
+            verified_role = (verified.get("role") or "").strip()
+            approver_line = verified_name
+            if verified_role:
+                approver_line = "{} ({})".format(verified_name, _display_role_label(verified_role))
+            approver_username = _norm_username(verified.get("username"))
+        updated = data_service.enable_recipe(recipe_id)
+        if updated:
+            try:
+                # Persist enable-approval metadata on the active record
+                recipes_path = data_service._get_storage_path("recipes.json")
+                recipes = data_service.list_recipes()
+                for i, r in enumerate(recipes):
+                    if int(r.get("id") or 0) == int(recipe_id):
+                        r = dict(r)
+                        r["enableApprovedBy"] = approver_line
+                        r["enableApprovedByUsername"] = approver_username or "--"
+                        r["enableApprovalRemarks"] = remarks
+                        recipes[i] = r
+                        data_service._save_json_file(recipes_path, recipes)
+                        updated = r
+                        break
+            except Exception:
+                app.logger.exception("Failed to persist enable-approval metadata")
+            rlabel = updated.get("productName") or updated.get("name") or ""
+            details = "Recipe id {}".format(recipe_id)
+            if rlabel:
+                details = "{}: {}".format(details, rlabel)
+            if remarks:
+                details = "{} | remarks: {}".format(details, remarks)
+            details = "{} | approved by {}".format(details, approver_line)
+            _audit(None, None, "Enable Recipe", details)
+            _audit(approver_username or None, verified_role or "--", "Recipe enable approved", details)
+            return jsonify({"success": True, "recipe": updated}), 200
+        return jsonify({"error": "Recipe not found"}), 404
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        app.logger.exception("Error enabling recipe")
         return jsonify({"error": str(e)}), 500
 
 
@@ -4204,8 +4296,8 @@ def approval_verify():
         payload = request.get_json(force=True, silent=True) or {}
         method = str(payload.get("method") or "credentials").strip().lower()
         purpose = str(payload.get("purpose") or "recipe").strip().lower()
-        if purpose not in ("recipe", "report", "user_admin", "export", "recipe_disable"):
-            return jsonify({"ok": False, "error": "purpose must be recipe, report, user_admin, export, or recipe_disable"}), 400
+        if purpose not in ("recipe", "report", "user_admin", "export", "recipe_disable", "recipe_enable"):
+            return jsonify({"ok": False, "error": "purpose must be recipe, report, user_admin, export, recipe_disable, or recipe_enable"}), 400
         verifier = None
         username = (payload.get("username") or "").strip()
 
@@ -4327,6 +4419,8 @@ def approval_verify():
             eligible = _approval_verifier_eligible_for_recipe(verifier)
         elif purpose == "recipe_disable":
             eligible = _approval_verifier_eligible_for_recipe_disable(verifier)
+        elif purpose == "recipe_enable":
+            eligible = _approval_verifier_eligible_for_recipe_enable(verifier)
         elif purpose == "export":
             eligible = _approval_verifier_eligible_for_export(verifier)
             # Same person who is exporting cannot approve their own export.

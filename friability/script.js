@@ -1899,15 +1899,27 @@ function _approvalVerifyModalOptionsForReport() {
     };
 }
 
-/** Recipe disable: verifier needs recipe-manage (server purpose recipe_disable). */
+/** Recipe disable: recipe-approve OR recipe-manage (hardness parity). */
 function _approvalVerifyModalOptionsForRecipeDisable() {
     return {
         purpose: 'recipe_disable',
-        titleText: 'Recipe disable approval',
-        subtitleText: 'Enter credentials of a user with recipe management permission.',
-        usernameLabelText: 'Verifier username',
-        usernamePlaceholder: 'Username',
-        emptyCredentialsMessage: 'Enter verifier username and password.'
+        titleText: 'Recipe disable approval required',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Recipe management permission.',
+        usernameLabelText: 'Approver username',
+        usernamePlaceholder: 'Approver username',
+        emptyCredentialsMessage: 'Enter approver username and password.'
+    };
+}
+
+/** Recipe enable: recipe-approve OR recipe-manage (hardness parity). */
+function _approvalVerifyModalOptionsForRecipeEnable() {
+    return {
+        purpose: 'recipe_enable',
+        titleText: 'Recipe enable approval required',
+        subtitleText: 'Enter credentials for a user with Recipe approval or Recipe management permission.',
+        usernameLabelText: 'Approver username',
+        usernamePlaceholder: 'Approver username',
+        emptyCredentialsMessage: 'Enter approver username and password.'
     };
 }
 
@@ -8691,92 +8703,87 @@ function loadRecipeForEdit() {
 }
 
 function openRecipeDisableModal(recipeId) {
-    window._recipeDisableId = recipeId;
-    var ta = document.getElementById('recipe-disable-remarks');
-    if (ta) ta.value = '';
-    var overlay = document.getElementById('recipe-disable-overlay');
-    if (overlay) overlay.style.display = 'flex';
+    // Hardness parity: no remarks modal — confirm then approval verify.
+    disableRecipe(recipeId);
 }
 
 function closeRecipeDisableModal() {
-    window._recipeDisableId = null;
     var overlay = document.getElementById('recipe-disable-overlay');
     if (overlay) overlay.style.display = 'none';
 }
 
 function submitRecipeDisable() {
+    // Legacy overlay submit — redirect to hardness-style flow.
     var id = window._recipeDisableId;
-    if (id == null) return;
-    var ta = document.getElementById('recipe-disable-remarks');
-    var remarks = ta ? String(ta.value || '').trim() : '';
-    var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
+    closeRecipeDisableModal();
+    if (id != null) disableRecipe(id);
+}
 
-    var runDisable = function (token) {
-        return disableRecipe(id, { remarks: remarks, token: token || '' }).then(function () {
-            closeRecipeDisableModal();
+function disableRecipe(recipeId) {
+    var id = parseInt(recipeId, 10);
+    if (isNaN(id) || id < 1) return Promise.resolve(null);
+
+    var u = window.currentUser;
+    var allowed = true;
+    if (typeof canAccess === 'function' && u) {
+        allowed = canAccess(u, 'recipe-manage') || canAccess(u, 'disable-recipes') || canAccess(u, 'recipe-delete') || canAccess(u, 'recipe-approve');
+    }
+    if (!allowed) {
+        if (typeof showAppModal === 'function') showAppModal('You do not have permission to disable recipes.', 'Permission');
+        return Promise.resolve(null);
+    }
+
+    var recipe = lastDisplayedRecipes && lastDisplayedRecipes.find(function (r) { return r.id === id; });
+    var label = (recipe && (recipe.productName || recipe.name)) ? (recipe.productName || recipe.name) : ('#' + id);
+    var confirmFn = (typeof showConfirmModal === 'function') ? showConfirmModal : null;
+
+    var afterConfirm = function (ok) {
+        if (!ok) return null;
+        var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
+        var tokenP = Promise.resolve('');
+        if (role !== 'factory') {
+            if (typeof openApprovalVerifyModal !== 'function') {
+                if (typeof showAppModal === 'function') showAppModal('Approval verification UI is unavailable.', 'Disable Recipe');
+                return null;
+            }
+            tokenP = openApprovalVerifyModal(_approvalVerifyModalOptionsForRecipeDisable()).then(function (token) {
+                if (!token) {
+                    if (typeof showAppModal === 'function') showAppModal('Disable cancelled — approval is required.', 'Disable Recipe');
+                    return null;
+                }
+                return token;
+            });
+        }
+        return Promise.resolve(tokenP).then(function (token) {
+            if (token === null) return null;
+            var headers = token ? { 'X-Approval-Verify-Token': token } : {};
+            return apiRequest(API_BASE + '/api/data/recipes/' + id, {
+                method: 'DELETE',
+                headers: headers,
+                body: {}
+            }).then(function () {
+                try { localStorage.removeItem('disabledRecipes'); } catch (e) {}
+                if (typeof loadManageRecipes === 'function') loadManageRecipes();
+                if (typeof loadDisableRecipes === 'function') loadDisableRecipes();
+                if (typeof showAppModal === 'function') {
+                    showAppModal('Recipe disabled. View it under Settings → Disabled Recipes.', 'Disable Recipe');
+                }
+            });
         });
     };
 
-    var chain;
-    if (role === 'factory') {
-        chain = runDisable('');
-    } else {
-        chain = openApprovalVerifyModal(_approvalVerifyModalOptionsForRecipeDisable()).then(function (token) {
-            if (!token) return null;
-            return runDisable(token);
+    if (confirmFn) {
+        return confirmFn(
+            'Disable recipe "' + label + '"?\n\nIt will move to Settings → Disabled Recipes and can be enabled later.',
+            'Disable Recipe'
+        ).then(afterConfirm).catch(function (err) {
+            var msg = (err && err.message) ? err.message : 'Failed to disable recipe.';
+            if (typeof showAppModal === 'function') showAppModal(msg, 'Disable Recipe');
         });
     }
-    chain.catch(function (err) {
+    return Promise.resolve(afterConfirm(true)).catch(function (err) {
         var msg = (err && err.message) ? err.message : 'Failed to disable recipe.';
-        showAppModal(msg, 'Disable Recipe');
-    });
-}
-
-function disableRecipe(id, opts) {
-    opts = opts || {};
-    var remarks = opts.remarks != null ? String(opts.remarks).trim() : '';
-    var token = opts.token != null ? String(opts.token) : '';
-    var headers = token ? { 'X-Approval-Verify-Token': token } : {};
-    return apiRequest(API_BASE + '/api/data/recipes/' + id, {
-        method: 'DELETE',
-        headers: headers,
-        body: { remarks: remarks }
-    }).then(function () {
-        try {
-            // Keep a local list of disabled recipes so the Disable page only shows those
-            var disabled = [];
-            try {
-                var raw = localStorage.getItem('disabledRecipes');
-                if (raw) disabled = JSON.parse(raw) || [];
-            } catch (e) {}
-
-            var recipe = null;
-            if (Array.isArray(lastDisplayedRecipes)) {
-                recipe = lastDisplayedRecipes.find(function (r) { return r.id === id; }) || null;
-            }
-
-            if (recipe) {
-                var u = window.currentUser || {};
-                var entry = {
-                    id: recipe.id,
-                    name: recipe.productName || recipe.name || '--',
-                    testMode: recipeTestModeLabel(recipe),
-                    rpm: recipeRpm(recipe),
-                    time: recipeTimeDisplay(recipe),
-                    rotations: recipeRotationsDisplay(recipe),
-                    drumCount: parseInt(recipe.drumCount, 10) === 1 ? 1 : 2,
-                    disabledBy: String(u.name || u.username || '—').trim(),
-                    disabledAt: new Date().toISOString()
-                };
-                // Avoid duplicates
-                disabled = disabled.filter(function (d) { return d.id !== entry.id; });
-                disabled.push(entry);
-                localStorage.setItem('disabledRecipes', JSON.stringify(disabled));
-            }
-        } catch (e) {}
-
-        loadManageRecipes();
-        showAppModal('Recipe disabled.', 'Disable Recipe');
+        if (typeof showAppModal === 'function') showAppModal(msg, 'Disable Recipe');
     });
 }
 
@@ -9191,41 +9198,89 @@ function loadDisableRecipes() {
     var tableEl = document.querySelector('#page-disable-recipes .manage-recipes-table');
     var tbody = document.getElementById('disable-recipes-table-body');
     if (!tbody) return;
-
     tbody.innerHTML = '';
-
-    var disabled = [];
-    try {
-        var raw = localStorage.getItem('disabledRecipes');
-        if (raw) disabled = JSON.parse(raw) || [];
-    } catch (e) {}
-
-    if (!disabled || !disabled.length) {
+    var base = (typeof API_BASE !== 'undefined' ? API_BASE : '');
+    var req = (typeof apiRequest === 'function')
+        ? apiRequest(base + '/api/data/recipes/disabled')
+        : fetch(base + '/api/data/recipes/disabled').then(function (r) { return r.json(); });
+    Promise.resolve(req).then(function (data) {
+        var disabled = (data && data.recipes) ? data.recipes : [];
+        if (!disabled.length) {
+            if (msgEl) {
+                msgEl.textContent = 'No disabled recipes.';
+                msgEl.style.display = '';
+            }
+            if (tableEl) tableEl.style.display = 'none';
+            return;
+        }
+        if (msgEl) msgEl.style.display = 'none';
+        if (tableEl) tableEl.style.display = '';
+        disabled.forEach(function (r) {
+            var tr = document.createElement('tr');
+            var name = r.productName || r.name || '--';
+            var modeLabel = (typeof recipeTestModeLabel === 'function') ? recipeTestModeLabel(r) : (r.testMode || '--');
+            var rpmStr = (typeof recipeRpm === 'function') ? String(recipeRpm(r) != null ? recipeRpm(r) : '--') : (r.rpm != null ? String(r.rpm) : '--');
+            var disabledBy = r.disabledBy || r.disabledByUsername || '--';
+            var disabledAt = formatDisabledRecipeTimestamp(r.disabledAt);
+            var id = r.id;
+            var canEnable = window.currentUser && typeof canAccess === 'function' &&
+                (canAccess(window.currentUser, 'recipe-enable') || canAccess(window.currentUser, 'disable-recipes') || canAccess(window.currentUser, 'recipe-manage') || canAccess(window.currentUser, 'recipe-approve'));
+            var actions = canEnable
+                ? ('<button type="button" class="btn btn-primary btn-sm" onclick="enableDisabledRecipe(' + id + ')">Enable</button>')
+                : '--';
+            tr.innerHTML =
+                '<td>' + name + '</td>' +
+                '<td>' + modeLabel + '</td>' +
+                '<td>' + rpmStr + '</td>' +
+                '<td>' + disabledBy + '</td>' +
+                '<td>' + disabledAt + '</td>' +
+                '<td class="actions-cell">' + actions + '</td>';
+            tbody.appendChild(tr);
+        });
+    }).catch(function () {
         if (msgEl) {
-            msgEl.textContent = 'No disabled recipes.';
+            msgEl.textContent = 'Unable to load disabled recipes.';
             msgEl.style.display = '';
         }
         if (tableEl) tableEl.style.display = 'none';
+    });
+}
+
+function enableDisabledRecipe(recipeId) {
+    if (recipeId == null) return;
+    var id = parseInt(recipeId, 10);
+    if (isNaN(id) || id < 1) return;
+    var role = typeof getCurrentRole === 'function' ? String(getCurrentRole() || '').toLowerCase() : '';
+    var run = function (token) {
+        var headers = token ? { 'X-Approval-Verify-Token': token } : {};
+        return apiRequest((typeof API_BASE !== 'undefined' ? API_BASE : '') + '/api/data/recipes/' + id + '/enable', {
+            method: 'POST',
+            headers: headers,
+            body: {}
+        }).then(function () {
+            if (typeof showAppModal === 'function') showAppModal('Recipe re-enabled. It is available again under Manage Recipe.', 'Disabled Recipes');
+            loadDisableRecipes();
+            if (typeof loadManageRecipes === 'function') loadManageRecipes();
+        });
+    };
+    var chain;
+    if (role === 'factory') {
+        chain = run('');
+    } else if (typeof openApprovalVerifyModal !== 'function') {
+        if (typeof showAppModal === 'function') showAppModal('Approval verification UI is unavailable.', 'Enable Recipe');
         return;
+    } else {
+        chain = openApprovalVerifyModal(_approvalVerifyModalOptionsForRecipeEnable()).then(function (token) {
+            if (!token) {
+                if (typeof showAppModal === 'function') showAppModal('Enable cancelled — approval is required.', 'Enable Recipe');
+                return null;
+            }
+            return run(token);
+        });
     }
-
-    if (msgEl) msgEl.style.display = 'none';
-    if (tableEl) tableEl.style.display = '';
-
-    disabled.forEach(function (r) {
-        var tr = document.createElement('tr');
-        var name = r.name || '--';
-        var modeLabel = r.testMode || '--';
-        var rpmStr = r.rpm != null ? String(r.rpm) : '--';
-        var disabledBy = r.disabledBy || '--';
-        var disabledAt = formatDisabledRecipeTimestamp(r.disabledAt);
-        tr.innerHTML =
-            '<td>' + name + '</td>' +
-            '<td>' + modeLabel + '</td>' +
-            '<td>' + rpmStr + '</td>' +
-            '<td>' + disabledBy + '</td>' +
-            '<td>' + disabledAt + '</td>';
-        tbody.appendChild(tr);
+    Promise.resolve(chain).catch(function (e) {
+        var msg = (e && e.message) ? e.message : 'Enable failed';
+        if (typeof showAppModal === 'function') showAppModal(msg, 'Disabled Recipes');
     });
 }
 
