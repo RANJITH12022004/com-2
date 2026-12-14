@@ -2266,6 +2266,9 @@ function updateSettingsVisibility() {
     var rl = String(role || '').toLowerCase();
     function showIf(sel, featureKey) {
         document.querySelectorAll(sel).forEach(function (el) {
+            // Export selection cards live under #page-export and must not inherit
+            // Settings-hub class gates (datetime/recipes historically collided here).
+            if (el.closest && el.closest('#page-export')) return;
             var ok = u && typeof canAccess === 'function' ? canAccess(u, featureKey) : false;
             el.style.display = ok ? '' : 'none';
         });
@@ -2273,6 +2276,8 @@ function updateSettingsVisibility() {
     showIf('.settings-user-groups', 'user-manage');
     showIf('.settings-datetime', 'edit-datetime');
     document.querySelectorAll('.settings-card.settings-recipes').forEach(function (recipesCard) {
+        if (recipesCard.closest && recipesCard.closest('#page-export')) return;
+        if (recipesCard.id === 'export-audit-trails-card' || recipesCard.id === 'export-reports-card') return;
         var showRecipes = u && typeof canAccess === 'function' && (
             canAccess(u, 'recipe-list') ||
             canAccess(u, 'recipe-manage') ||
@@ -2305,22 +2310,17 @@ function updateSettingsVisibility() {
         ipCard.style.display = '';
     });
 
-    // Export selection page: do not reuse settings-datetime/recipes gates.
+    // Export selection page: dedicated card classes + explicit RBAC (not hub datetime/recipes).
+    var canExport = u && typeof userCanExportToUsb === 'function' && userCanExportToUsb(u);
+    var canReports = (typeof userCanViewReports === 'function' && userCanViewReports(u)) || rl === 'factory';
+    var canAudit = (typeof canViewAuditLog === 'function' && canViewAuditLog()) || rl === 'factory';
     var exportReportsCard = document.getElementById('export-reports-card');
     if (exportReportsCard) {
-        var canReportsExport = rl === 'factory' || (
-            typeof userCanViewReports === 'function' && userCanViewReports(u) &&
-            typeof userCanExportToUsb === 'function' && userCanExportToUsb(u)
-        );
-        exportReportsCard.style.display = canReportsExport ? '' : 'none';
+        exportReportsCard.style.display = ((canReports && canExport) || rl === 'factory') ? '' : 'none';
     }
     var exportAuditCard = document.getElementById('export-audit-trails-card');
     if (exportAuditCard) {
-        var canAuditExport = rl === 'factory' || (
-            typeof canViewAuditLog === 'function' && canViewAuditLog() &&
-            typeof userCanExportToUsb === 'function' && userCanExportToUsb(u)
-        );
-        exportAuditCard.style.display = canAuditExport ? '' : 'none';
+        exportAuditCard.style.display = ((canAudit && canExport) || rl === 'factory') ? '' : 'none';
     }
 }
 

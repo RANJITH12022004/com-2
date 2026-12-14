@@ -1658,6 +1658,36 @@ body {
     background: linear-gradient(135deg, #2dd4bf, #14b8a6);
 }
 
+/* Export selection page cards (must not reuse settings-datetime/recipes — those gate Settings hub tiles). */
+.settings-export-reports {
+    background: linear-gradient(135deg, #3b82f6, #2563eb);
+}
+
+.settings-export-reports:hover {
+    background: linear-gradient(135deg, #60a5fa, #3b82f6);
+}
+
+.settings-export-audit {
+    background: linear-gradient(135deg, #14b8a6, #0d9488);
+}
+
+.settings-export-audit:hover {
+    background: linear-gradient(135deg, #2dd4bf, #14b8a6);
+}
+
+#page-export .validation-settings-grid {
+    grid-template-columns: 1fr;
+    max-width: 420px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+#page-export .validation-settings-grid .settings-card {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+}
+
 .settings-validation {
     background: linear-gradient(135deg, #eab308, #ca8a04);
 }
