@@ -80,7 +80,7 @@ var PERMISSION_CARD_CATALOG = [
   { key: 'perm_test_report_approve', label: 'Test report approval', description: 'Approve pending test reports (e-signature).', accent: 1 },
   { key: 'perm_recipe_manage', label: 'Manage recipes', description: 'Create and edit recipes.', accent: 2 },
   { key: 'perm_recipe_approve', label: 'Recipe approval', description: 'Approve / verify recipe creation and changes.', accent: 3 },
-  { key: 'perm_profile_admin', label: 'Profile management', description: 'Add, disable, edit, lock, unlock, and change roles for profiles.', accent: 4 },
+  { key: 'perm_profile_admin', label: 'Profile management', description: 'Add, disable, edit, lock, and unlock profiles. Role/profile power is assigned via Profile Powers / Edit Profile.', accent: 4 },
   { key: 'perm_validation_test', label: 'Validation test access', description: 'Run stroke and temperature validation.', accent: 5 },
   { key: 'perm_validation_report_approve', label: 'Validation report approval', description: 'Approve pending validation reports.', accent: 6 },
   { key: 'perm_calibration', label: 'Calibration access', description: 'Run temperature calibration and authorize calibration e-sign.', accent: 7 },

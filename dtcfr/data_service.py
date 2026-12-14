@@ -122,8 +122,12 @@ def init(config):
     _reports_dir = pathlib.Path(_config.get("REPORTS_DIR", "./reports"))
     _storage_dir.mkdir(parents=True, exist_ok=True)
     _reports_dir.mkdir(parents=True, exist_ok=True)
-    _restore_critical_json_from_durable()
-    restore_report_files()
+    # Power-cut autocorrect: hollow USB JSON/lists <- durable, then biometric links.
+    try:
+        autocorrect_storage_from_durable()
+    except Exception:
+        _restore_critical_json_from_durable()
+        restore_report_files()
     _sync_factory_settings_storage()
 
 
@@ -499,10 +503,160 @@ def _usb_matches(path: pathlib.Path, data) -> bool:
     return _json_canon(got) == _json_canon(data)
 
 
+
+def _is_empty_list_payload(data) -> bool:
+    """True when USB has a literal empty list that must not block durable restore."""
+    return isinstance(data, list) and len(data) == 0
+
+
+def _payload_has_substance(filename: str, data) -> bool:
+    """True when a durable/USB JSON payload actually holds recoverable records."""
+    if data is None:
+        return False
+    if filename == "userGroups.json":
+        if isinstance(data, dict):
+            groups = data.get("groups")
+            if isinstance(groups, list):
+                return len(groups) > 0
+            return len(data) > 0
+        return False
+    if filename in ("factorySettings.json",):
+        return isinstance(data, dict) and len(data) > 0
+    if filename in ("test_run.json", "validation_run.json"):
+        return isinstance(data, dict) and not _is_empty_checkpoint(data)
+    if isinstance(data, list):
+        return len(data) > 0
+    if isinstance(data, dict):
+        return len(data) > 0
+    return False
+
+
+def _record_id_key(record):
+    if not isinstance(record, dict):
+        return None
+    for key in ("id", "reportId", "uuid"):
+        if record.get(key) is None:
+            continue
+        try:
+            return (key, int(record.get(key)))
+        except (TypeError, ValueError):
+            return (key, str(record.get(key)))
+    return None
+
+
+def _record_richness(record) -> int:
+    """Prefer the copy with more filled fields after a torn VFAT write."""
+    if not isinstance(record, dict):
+        return 0
+    n = 0
+    for value in record.values():
+        if value is None:
+            continue
+        if value == "" or value == [] or value == {}:
+            continue
+        n += 1
+    return n
+
+
+def _merge_records_by_id(usb_list, mirror_list):
+    """Union USB + durable lists by id. Missing USB rows come back from durable.
+
+    When both have the same id, keep the richer record (torn power-cut writes
+    often leave a shorter JSON object on VFAT).
+    """
+    if not isinstance(usb_list, list):
+        usb_list = []
+    if not isinstance(mirror_list, list):
+        mirror_list = []
+    merged = {}
+    order = []
+
+    def _ingest(rows):
+        for row in rows:
+            key = _record_id_key(row)
+            if key is None:
+                order.append(("anon", row))
+                continue
+            if key not in merged:
+                merged[key] = row
+                order.append(("id", key))
+                continue
+            if _record_richness(row) > _record_richness(merged[key]):
+                merged[key] = row
+
+    _ingest(usb_list)
+    _ingest(mirror_list)
+    out = []
+    seen = set()
+    for kind, payload in order:
+        if kind == "id":
+            if payload in seen:
+                continue
+            seen.add(payload)
+            out.append(merged[payload])
+        else:
+            out.append(payload)
+    for key, row in merged.items():
+        if key not in seen:
+            out.append(row)
+            seen.add(key)
+    return out
+
+
+def _usb_needs_durable_restore(filename: str, usb_data, mirror_data) -> bool:
+    """Decide whether the stick copy is hollow/corrupt relative to durable.
+
+    Algorithm (power-cut safe):
+      1. Unreadable / 0-byte / corrupt USB  -> restore when durable has substance
+      2. Literal [] / {} / empty groups on USB while durable has records -> restore
+      3. Checkpoint {} on USB while durable has a real run -> restore
+      4. Otherwise keep USB (it may be newer)
+    """
+    if not _payload_has_substance(filename, mirror_data):
+        return False
+    if usb_data is None:
+        return True
+    if filename in ("test_run.json", "validation_run.json"):
+        return _is_empty_checkpoint(usb_data)
+    if filename == "userGroups.json":
+        if isinstance(usb_data, dict):
+            groups = usb_data.get("groups")
+            if isinstance(groups, list) and len(groups) == 0:
+                return True
+            if len(usb_data) == 0:
+                return True
+        return False
+    if isinstance(usb_data, list) and len(usb_data) == 0:
+        return True
+    if isinstance(usb_data, dict) and len(usb_data) == 0:
+        return True
+    return False
+
+
+def _usb_list_missing_durable_ids(usb_data, mirror_data) -> bool:
+    """True when durable has ids that USB lost (partial VFAT wipe / torn rewrite)."""
+    if not isinstance(usb_data, list) or not isinstance(mirror_data, list):
+        return False
+    if len(mirror_data) == 0:
+        return False
+    if len(usb_data) >= len(mirror_data):
+        return False
+    usb_ids = { _record_id_key(r) for r in usb_data }
+    usb_ids.discard(None)
+    for row in mirror_data:
+        key = _record_id_key(row)
+        if key is not None and key not in usb_ids:
+            return True
+    return False
+
+
 def _restore_json_from_durable(filename: str) -> None:
     """Put the SD-card copy onto the stick when the stick copy is empty or unverified.
 
     The SD-card copy stays. It is the copy that survives a hard power cut.
+
+    For members/reports lists, also merge durable-only ids back onto USB when the
+    stick still has a non-empty but incomplete list after power loss.
     """
     if _storage_dir is None:
         return
@@ -516,8 +670,30 @@ def _restore_json_from_durable(filename: str) -> None:
             usb_data = None
         if _is_empty_checkpoint(mirror_data):
             mirror_data = None
+
     pending = _is_usb_pending(filename)
-    if mirror_data is not None and (usb_data is None or pending):
+    needs = pending or _usb_needs_durable_restore(filename, usb_data, mirror_data)
+
+    # Partial list loss: merge durable ids back, then write USB + keep durable.
+    if (
+        not needs
+        and filename in ("members.json", "reports.json", "recipes.json", "disabled_recipes.json")
+        and _usb_list_missing_durable_ids(usb_data, mirror_data)
+    ):
+        merged = _merge_records_by_id(usb_data, mirror_data)
+        if _dir_writable(usb.parent):
+            try:
+                _atomic_write_json(usb, merged)
+                _save_durable_json(filename, merged)
+                if _usb_matches(usb, merged):
+                    _clear_usb_pending(filename)
+                    return
+            except OSError:
+                pass
+        _mark_usb_pending(filename)
+        return
+
+    if mirror_data is not None and needs:
         if _dir_writable(usb.parent):
             try:
                 _atomic_write_json(usb, mirror_data)
@@ -538,6 +714,45 @@ def _restore_json_from_durable(filename: str) -> None:
 def _restore_critical_json_from_durable() -> None:
     for name in _DURABLE_JSON_NAMES:
         _restore_json_from_durable(name)
+
+
+def autocorrect_storage_from_durable() -> dict:
+    """Boot/runtime autocorrect after bad power: USB hollow JSON <- durable.
+
+    Steps:
+      1. Restore/merge every durable-tracked JSON name
+      2. Restore report PDF/txt blobs from durable/reports
+      3. Reconcile member biometric template ids against the sensor
+    Returns a small status dict for logs/tests. Never invents users or reports.
+    """
+    before = {}
+    after = {}
+    if _storage_dir is not None:
+        for name in _DURABLE_JSON_NAMES:
+            usb = _json_usable(pathlib.Path(_storage_dir) / name)
+            before[name] = (
+                len(usb) if isinstance(usb, list)
+                else (len((usb or {}).get("groups") or []) if isinstance(usb, dict) and name == "userGroups.json"
+                      else ("dict" if isinstance(usb, dict) else type(usb).__name__))
+            )
+    _restore_critical_json_from_durable()
+    try:
+        restore_report_files()
+    except Exception:
+        pass
+    try:
+        reconcile_member_biometrics_with_sensor()
+    except Exception:
+        pass
+    if _storage_dir is not None:
+        for name in _DURABLE_JSON_NAMES:
+            usb = _json_usable(pathlib.Path(_storage_dir) / name)
+            after[name] = (
+                len(usb) if isinstance(usb, list)
+                else (len((usb or {}).get("groups") or []) if isinstance(usb, dict) and name == "userGroups.json"
+                      else ("dict" if isinstance(usb, dict) else type(usb).__name__))
+            )
+    return {"before": before, "after": after}
 
 
 def _copy_file_durable(src: pathlib.Path, dest: pathlib.Path) -> bool:
@@ -614,14 +829,87 @@ def _restore_members_from_durable() -> None:
     _restore_json_from_durable("members.json")
 
 
+def reconcile_member_biometrics_with_sensor() -> dict:
+    """Keep fingerprintTemplateId links honest after power-cut restore.
+
+    - If the sensor still has the member's template id, keep the link (re-enable).
+    - If members.json claims a template that is gone from the sensor, clear the
+      claim so login does not say "linked" to a missing slot (forces re-enroll).
+    - Never invents template ids or users. Never wipes the sensor when members
+      are empty (that path is handled elsewhere).
+    """
+    members = _load_members_list()
+    if not isinstance(members, list) or not members:
+        return {"checked": 0, "cleared": 0, "kept": 0}
+    sensor_ids = None
+    try:
+        import biometric_service  # local module
+
+        if hasattr(biometric_service, "list_template_ids"):
+            sensor_ids = set(int(x) for x in (biometric_service.list_template_ids() or []) if int(x) > 0)
+    except Exception:
+        sensor_ids = None
+    if sensor_ids is None:
+        return {"checked": 0, "cleared": 0, "kept": 0, "sensor": "unavailable"}
+
+    cleared = 0
+    kept = 0
+    changed = False
+    for member in members:
+        if not isinstance(member, dict):
+            continue
+        raw = member.get("fingerprintTemplateId")
+        if raw in (None, "", 0, "0"):
+            continue
+        try:
+            tid = int(raw)
+        except (TypeError, ValueError):
+            member["fingerprintTemplateId"] = None
+            member["biometricEnrollmentStatus"] = "not_enrolled"
+            member["biometricEnabled"] = False
+            cleared += 1
+            changed = True
+            continue
+        if tid in sensor_ids:
+            # Ensure enrolled flags stay consistent with a live sensor slot.
+            if str(member.get("biometricEnrollmentStatus") or "").lower() != "enrolled":
+                member["biometricEnrollmentStatus"] = "enrolled"
+                member["biometricEnabled"] = True
+                changed = True
+            kept += 1
+            continue
+        # Stale claim: template missing on sensor after power loss / remap.
+        member["fingerprintTemplateId"] = None
+        member["biometricEnrollmentStatus"] = "not_enrolled"
+        member["biometricEnabled"] = False
+        cleared += 1
+        changed = True
+    if changed:
+        try:
+            _save_json_file(_get_storage_path("members.json"), members)
+        except Exception:
+            pass
+    return {"checked": kept + cleared, "cleared": cleared, "kept": kept, "sensorIds": sorted(sensor_ids)}
+
+
 def _load_members_list() -> List:
-    """Load members, repairing a power-cut 0-byte file from the SD-card copy."""
+    """Load members, repairing a power-cut 0-byte/[]/partial file from durable."""
     _restore_members_from_durable()
     path = _get_storage_path("members.json")
     data = _json_usable(path)
     if not isinstance(data, list):
-        return []
-    return data
+        data = []
+    mirror = _json_usable(_DURABLE_DIR / "members.json")
+    if isinstance(mirror, list) and len(mirror) > 0:
+        if len(data) == 0 or _usb_list_missing_durable_ids(data, mirror):
+            data = _merge_records_by_id(data, mirror) if data else list(mirror)
+            try:
+                if _dir_writable(path.parent):
+                    _atomic_write_json(path, data)
+                    _save_durable_json("members.json", data)
+            except OSError:
+                pass
+    return data if isinstance(data, list) else []
 
 
 def _save_json_file(filepath: pathlib.Path, data):
@@ -639,7 +927,17 @@ def _save_json_file(filepath: pathlib.Path, data):
     VFAT rename does not survive a hard power cut and comes back as a 0-byte file.
     """
     filepath = pathlib.Path(filepath)
+    # Refuse power-cut-style empty wipes of CFR stores (factory reset uses explicit clear APIs).
+    if filepath.name in ("members.json", "reports.json", "userGroups.json", "recipes.json"):
+        existing = _json_usable(filepath)
+        hollow_new = (
+            (isinstance(data, list) and len(data) == 0)
+            or (filepath.name == "userGroups.json" and isinstance(data, dict) and not _payload_has_substance(filepath.name, data))
+        )
+        if hollow_new and _payload_has_substance(filepath.name, existing):
+            raise ValueError("Refusing to erase {} (durable autocorrect guard)".format(filepath.name))
     if filepath.name in _DURABLE_JSON_NAMES and filepath.parent != _DURABLE_DIR:
+
         # SD card first. A hard cut cannot zero an ext4 file the way it zeroes VFAT.
         _save_durable_json(filepath.name, data)
         if not _dir_writable(filepath.parent):
@@ -896,13 +1194,27 @@ def enable_disabled_recipe(
 
 
 def _load_reports_raw():
-    """Load every stored report (including pending approval drafts)."""
+    """Load every stored report (including pending approval drafts).
+
+    After a bad power cut VFAT may leave reports.json as [] or a truncated
+    list. Autocorrect merges durable ids back before returning.
+    """
     _restore_json_from_durable("reports.json")
     reports_path = _get_storage_path("reports.json")
     reports = _load_json_file(reports_path, default=[])
     if not isinstance(reports, list):
         reports = []
-    return reports
+    mirror = _json_usable(_DURABLE_DIR / "reports.json")
+    if isinstance(mirror, list) and len(mirror) > 0:
+        if len(reports) == 0 or _usb_list_missing_durable_ids(reports, mirror):
+            reports = _merge_records_by_id(reports, mirror) if reports else list(mirror)
+            try:
+                if _dir_writable(reports_path.parent):
+                    _atomic_write_json(reports_path, reports)
+                    _save_durable_json("reports.json", reports)
+            except OSError:
+                pass
+    return reports if isinstance(reports, list) else []
 
 
 def report_visible_in_list(report: Dict[str, Any]) -> bool:

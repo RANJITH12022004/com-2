@@ -2273,7 +2273,6 @@ function updateSettingsVisibility() {
     showIf('.settings-user-groups', 'user-manage');
     showIf('.settings-datetime', 'edit-datetime');
     document.querySelectorAll('.settings-card.settings-recipes').forEach(function (recipesCard) {
-        if (recipesCard.id === 'export-audit-trails-card') return;
         var showRecipes = u && typeof canAccess === 'function' && (
             canAccess(u, 'recipe-list') ||
             canAccess(u, 'recipe-manage') ||
@@ -2305,7 +2304,27 @@ function updateSettingsVisibility() {
     document.querySelectorAll('.settings-ip-configure').forEach(function (ipCard) {
         ipCard.style.display = '';
     });
+
+    // Export selection page: do not reuse settings-datetime/recipes gates.
+    var exportReportsCard = document.getElementById('export-reports-card');
+    if (exportReportsCard) {
+        var canReportsExport = rl === 'factory' || (
+            typeof userCanViewReports === 'function' && userCanViewReports(u) &&
+            typeof userCanExportToUsb === 'function' && userCanExportToUsb(u)
+        );
+        exportReportsCard.style.display = canReportsExport ? '' : 'none';
+    }
+    var exportAuditCard = document.getElementById('export-audit-trails-card');
+    if (exportAuditCard) {
+        var canAuditExport = rl === 'factory' || (
+            typeof canViewAuditLog === 'function' && canViewAuditLog() &&
+            typeof userCanExportToUsb === 'function' && userCanExportToUsb(u)
+        );
+        exportAuditCard.style.display = canAuditExport ? '' : 'none';
+    }
 }
+
+
 
 /** Hide sidebar / home tiles the current user cannot access (RBAC). */
 function refreshShellAccessVisibility() {
@@ -5930,7 +5949,6 @@ function renderMembersView() {
         var canUnlock = typeof canPerformAction === 'function' ? canPerformAction(u, 'user-unlock', 'change') : true;
         var canEnable = typeof canPerformAction === 'function' ? canPerformAction(u, 'user-enable', 'change') : true;
         var canEdit = typeof canEditMembers === 'function' && canEditMembers();
-        var canChangeRole = typeof canPerformAction === 'function' ? canPerformAction(u, 'user-change-role', 'change') : true;
         var canDisable = typeof canPerformAction === 'function' ? canPerformAction(u, 'user-delete', 'delete') : true;
         // Sort by name for a consistent list
         rows.slice().sort(function (a, b) {
@@ -5960,7 +5978,6 @@ function renderMembersView() {
                     '<td><span class="' + roleClass + '">' + displayRoleLabel(role) + '</span></td>' +
                     '<td class="member-actions-cell">' +
                     editBtn +
-                    (canChangeRole ? '<button class="btn-member-action btn-role" onclick="openRoleModal(' + (m.id || 0) + ')">Change Role</button>' : '') +
                     (canDisable ? '<button class="btn-member-action btn-disable" onclick="disableMember(' + (m.id || 0) + ')">Disable</button>' : '') +
                     '</td>';
             } else {
@@ -10837,47 +10854,15 @@ function closeRoleModal() {
 }
 
 function openRoleModal(id) {
-    if (!id) return;
-    var members = Array.isArray(membersCache) ? membersCache : [];
-    var member = members.find(function (m) { return m.id === id; });
-    if (!member) return;
-    currentMemberIdForRoleEdit = id;
-    var titleEl = document.getElementById('role-modal-title');
-    var currentEl = document.getElementById('role-modal-current');
-    if (titleEl) titleEl.textContent = 'Change Role for ' + (member.name || member.username || '');
-    if (currentEl) currentEl.textContent = 'Current Role: ' + displayRoleLabel(member.role);
-    var overlay = document.getElementById('role-modal-overlay');
-    if (overlay) overlay.style.display = 'flex';
+    // Change Role removed: use Edit Profile / Profile Powers instead.
+    if (typeof showAppModal === 'function') {
+        showAppModal('Change Role is no longer available. Assign profile powers from Edit Profile or Profile Powers.', 'Members');
+    }
 }
 
 function confirmRoleChange(newRole) {
-    if (!currentMemberIdForRoleEdit) return;
-    if (typeof canPerformAction === 'function' && typeof getCurrentRole === 'function') {
-        var role = getCurrentRole();
-        if (!canPerformAction(role, 'user-change-role', 'change')) {
-            showAppModal('You do not have permission to change user roles.', 'Permission');
-            closeRoleModal();
-            return;
-        }
-    }
-    var id = currentMemberIdForRoleEdit;
-    apiRequest(API_BASE + '/api/data/members/' + id, {
-        method: 'GET'
-    }).then(function (data) {
-        var member = data && data.member ? data.member : null;
-        if (!member) throw new Error('Member not found');
-        member.role = newRole;
-        return apiRequest(API_BASE + '/api/data/members/' + id, {
-            method: 'PUT',
-            body: JSON.stringify(member)
-        });
-    }).then(function () {
-        closeRoleModal();
-        loadMembersAndRender();
-    }).catch(function (err) {
-        console.error('Failed to update member role', err);
-        showAppModal('Failed to update role: ' + (err && err.message ? err.message : 'Unknown error'), 'Members');
-    });
+    // Change Role removed — no-op.
+    if (typeof closeRoleModal === 'function') closeRoleModal();
 }
 
 function disableMember(id) {
