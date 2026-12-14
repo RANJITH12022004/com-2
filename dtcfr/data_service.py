@@ -912,7 +912,7 @@ def _load_members_list() -> List:
     return data if isinstance(data, list) else []
 
 
-def _save_json_file(filepath: pathlib.Path, data):
+def _save_json_file(filepath: pathlib.Path, data, allow_empty: bool = False):
     """Atomic JSON write with fsync (required on USB for mid-test power-cut recovery).
 
     Durability is the same as the power-cut checkpoint work (commit ff2dd5e):
@@ -927,8 +927,9 @@ def _save_json_file(filepath: pathlib.Path, data):
     VFAT rename does not survive a hard power cut and comes back as a 0-byte file.
     """
     filepath = pathlib.Path(filepath)
-    # Refuse power-cut-style empty wipes of CFR stores (factory reset uses explicit clear APIs).
-    if filepath.name in ("members.json", "reports.json", "userGroups.json", "recipes.json"):
+    # Refuse power-cut-style empty wipes of CFR stores.
+    # Factory reset must pass allow_empty=True (hardness/friability parity).
+    if (not allow_empty) and filepath.name in ("members.json", "reports.json", "userGroups.json", "recipes.json", "disabled_recipes.json"):
         existing = _json_usable(filepath)
         hollow_new = (
             (isinstance(data, list) and len(data) == 0)
@@ -2021,7 +2022,11 @@ def enable_member(member_id: int) -> Dict[str, Any]:
 
 
 def factory_reset() -> Dict[str, Any]:
-    """Delete all operational data. Preserves factorySettings.json only."""
+    """Delete all operational data. Preserves factorySettings.json only.
+
+    Empty CFR list writes use allow_empty=True so NEVER_EMPTY / durable
+    autocorrect guards do not block an intentional factory wipe (hardness parity).
+    """
     _ensure_storage_dirs()
     recipes_path = _get_storage_path("recipes.json")
     reports_path = _get_storage_path("reports.json")
@@ -2033,12 +2038,12 @@ def factory_reset() -> Dict[str, Any]:
     n_recipes = len(recipes) if isinstance(recipes, list) else 0
     n_reports = len(reports) if isinstance(reports, list) else 0
     n_members = len(members) if isinstance(members, list) else 0
-    _save_json_file(recipes_path, [])
-    _save_json_file(reports_path, [])
-    _save_json_file(members_path, [])
+    _save_json_file(recipes_path, [], allow_empty=True)
+    _save_json_file(reports_path, [], allow_empty=True)
+    _save_json_file(members_path, [], allow_empty=True)
     disabled_path = _get_storage_path("disabled_recipes.json")
     try:
-        _save_json_file(disabled_path, [])
+        _save_json_file(disabled_path, [], allow_empty=True)
     except Exception:
         pass
     n_report_files = 0
@@ -2105,11 +2110,11 @@ def factory_reset() -> Dict[str, Any]:
             except OSError:
                 pass
     # Re-write empty lists after durable unlink so the USB mirror ends empty.
-    _save_json_file(recipes_path, [])
-    _save_json_file(reports_path, [])
-    _save_json_file(members_path, [])
+    _save_json_file(recipes_path, [], allow_empty=True)
+    _save_json_file(reports_path, [], allow_empty=True)
+    _save_json_file(members_path, [], allow_empty=True)
     try:
-        _save_json_file(disabled_path, [])
+        _save_json_file(disabled_path, [], allow_empty=True)
     except Exception:
         pass
     clear_current_user()
@@ -2130,7 +2135,7 @@ def factory_reset() -> Dict[str, Any]:
     
     ug_path = _get_storage_path("userGroups.json")
     try:
-        _save_json_file(ug_path, [])
+        _save_json_file(ug_path, {"groups": []}, allow_empty=True)
     except Exception:
         pass
     try:
@@ -2146,9 +2151,9 @@ def factory_reset() -> Dict[str, Any]:
 
     durable_reports = _DURABLE_DIR / "reports.json"
     if _reports_still_populated(reports_path) or _reports_still_populated(durable_reports):
-        _save_json_file(reports_path, [])
+        _save_json_file(reports_path, [], allow_empty=True)
         _clear_durable_json("reports.json")
-        _save_json_file(reports_path, [])
+        _save_json_file(reports_path, [], allow_empty=True)
     if _reports_still_populated(reports_path) or _reports_still_populated(durable_reports):
         raise RuntimeError(
             "factory_reset failed: reports.json still populated after wipe "
