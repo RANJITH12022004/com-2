@@ -5121,6 +5121,25 @@ def _audit_entry_should_omit(entry: dict) -> bool:
     return False
 
 
+def _audit_display_sort_key(entry):
+    raw = str((entry or {}).get("dateTime") or "").strip()
+    try:
+        ts = int((entry or {}).get("timestamp") or 0)
+    except (TypeError, ValueError):
+        ts = 0
+    try:
+        shown = datetime.strptime(raw, "%d/%m/%Y %H:%M:%S")
+    except (TypeError, ValueError):
+        shown = datetime.min
+        if ts > 0:
+            try:
+                shown = datetime.fromtimestamp(ts / 1000.0 if ts > 10**11 else ts)
+            except (OverflowError, OSError, ValueError):
+                shown = datetime.min
+    eid = str((entry or {}).get("id") or "")
+    return (shown, ts, eid)
+
+
 def _prepare_audit_entries_for_display(entries):
     out = []
     for entry in entries or []:
@@ -5130,6 +5149,7 @@ def _prepare_audit_entries_for_display(entries):
         row["role"] = _display_role_label(row.get("role"))
         row["details"] = _humanize_audit_details(row.get("action"), row.get("details"))
         out.append(row)
+    out.sort(key=_audit_display_sort_key, reverse=True)
     return out
 
 
@@ -7217,6 +7237,8 @@ def _set_datetime_common():
     rtc_ok, rtc_err = rtc_service.apply_user_wall_time(dt_obj)
     if not rtc_ok:
         return jsonify({"ok": False, "error": rtc_err or "Failed to set RTC time"}), 500
+    global _last_audit_timestamp_ms
+    _last_audit_timestamp_ms = 0
     try:
         STORAGE_DIR.mkdir(parents=True, exist_ok=True)
         with open(DATETIME_STORAGE, "w", encoding="utf-8") as f:

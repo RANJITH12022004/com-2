@@ -11663,7 +11663,7 @@ function setFactorySettingsForm(settings) {
         var el = document.getElementById(pair[0]);
         if (!el) return;
         if (pair[1] === null) {
-            if (pair[0] === 'factory-firmware') el.value = 'RD-TDT v1.0.0';
+            if (pair[0] === 'factory-firmware') el.value = 'RD-com3.os.V.0.4.1';
             return;
         }
         var val = settings[pair[1]];
@@ -11730,7 +11730,7 @@ function saveFactorySettings() {
         modelNo: modelNoEl && modelNoEl.value ? modelNoEl.value.trim() : '',
         instrumentId: instrumentIdEl && instrumentIdEl.value ? instrumentIdEl.value.trim() : '',
         installationDate: installationDateEl && installationDateEl.value ? installationDateEl.value : '',
-        firmware: 'RD-TDT v1.0.0',
+        firmware: 'RD-com3.os.V.0.4.1',
         installedBy: installedByEl && installedByEl.value ? installedByEl.value.trim() : '',
         maxRecipes: maxRecipes,
         maxUsers: maxUsers,

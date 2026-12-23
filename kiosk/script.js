@@ -547,6 +547,11 @@ function goToPage(pageName) {
         if (titles[pageName]) {
             titleElement.textContent = titles[pageName];
         }
+        if ((pageName === 'shape-selection' || pageName === 'quick-test')
+            && currentTest === 'create-recipe'
+            && !editingRecipeId) {
+            titleElement.textContent = 'Create Recipe';
+        }
     }
 
     // Toggle Logo/Back Button
@@ -1653,7 +1658,7 @@ function proceedToTest() {
         const batchEl = document.getElementById('batch-number-group');
 
         if (titleEl) {
-            titleEl.textContent = currentTest === 'quick' ? 'Quick Test' : 'New Recipe';
+            titleEl.textContent = currentTest === 'quick' ? 'Quick Test' : ((currentTest === 'create-recipe' && !editingRecipeId) ? 'Create Recipe' : 'New Recipe');
         }
 
         if (batchEl) {
@@ -2305,9 +2310,50 @@ function _populateAuditFilterDropdowns(userEl, actionEl, fullList) {
     }
 }
 
+function _auditEntrySortMs(entry) {
+    var raw = entry && (entry.dateTime || entry.date_time || '');
+    var s = String(raw || '').trim();
+    // dd/mm/yyyy HH:MM:SS
+    var m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (m) {
+        return Date.UTC(
+            parseInt(m[3], 10),
+            parseInt(m[2], 10) - 1,
+            parseInt(m[1], 10),
+            parseInt(m[4] || '0', 10),
+            parseInt(m[5] || '0', 10),
+            parseInt(m[6] || '0', 10)
+        );
+    }
+    var ts = parseInt(entry && entry.timestamp, 10);
+    return isNaN(ts) ? 0 : ts;
+}
+
+function _sortAuditEntriesLatestFirst(list) {
+    var rows = (list || []).slice();
+    rows.sort(function (a, b) {
+        var d = _auditEntrySortMs(b) - _auditEntrySortMs(a);
+        if (d) return d;
+        var tb = parseInt(b && b.timestamp, 10) || 0;
+        var ta = parseInt(a && a.timestamp, 10) || 0;
+        if (tb !== ta) return tb - ta;
+        var ib = parseInt(b && b.id, 10);
+        var ia = parseInt(a && a.id, 10);
+        if (!isNaN(ib) && !isNaN(ia) && String(ib) === String(b && b.id) && String(ia) === String(a && a.id) && ib !== ia) {
+            return ib - ia;
+        }
+        var sb = String((b && b.id) || '');
+        var sa = String((a && a.id) || '');
+        if (sb === sa) return 0;
+        return sb < sa ? 1 : -1;
+    });
+    return rows;
+}
+
 function _renderAuditLogRows(tbody, list) {
     if (!tbody) return;
     tbody.innerHTML = '';
+    list = _sortAuditEntriesLatestFirst(list);
     if (!list || !list.length) {
         var emptyRow = document.createElement('tr');
         emptyRow.innerHTML = '<td colspan="5" style="text-align:center;padding:24px;color:#9ca3af;">No audit entries match the filters.</td>';
@@ -2555,7 +2601,6 @@ async function loadReports(filterType, opts) {
         if (theadRow) {
             theadRow.innerHTML = '<th>Date & Time</th><th>User</th><th>Role</th><th>Action</th><th>Details</th>';
         }
-        tbody.innerHTML = '';
 
         var userEl = document.getElementById('audit-filter-user');
         var roleEl = document.getElementById('audit-filter-role');
@@ -2587,7 +2632,6 @@ async function loadReports(filterType, opts) {
         if (toTs) q.push('to=' + toTs);
         var base = (typeof API_BASE !== 'undefined' && API_BASE) ? API_BASE : '';
         var auditUrl = base + '/api/data/audit-log' + (q.length ? '?' + q.join('&') : '');
-        showAuditTrailsLoadingOverlay();
         try {
             var data = await apiRequest(auditUrl);
             var list = (data && data.entries) ? data.entries : [];
@@ -7601,6 +7645,15 @@ function openDatePicker(inputId) {
     const el = document.getElementById(inputId);
     if (!el) return;
     el.focus();
+    if (inputId === 'factory-installation-date' && el.dataset.installDateSyncBound !== '1') {
+        el.dataset.installDateSyncBound = '1';
+        const once = function () {
+            if (typeof syncFactoryInstallationDateDisplayFromIso === 'function') {
+                syncFactoryInstallationDateDisplayFromIso();
+            }
+        };
+        el.addEventListener('change', once);
+    }
     if (typeof el.showPicker === 'function') {
         try { el.showPicker(); } catch (e) { el.click(); }
     } else {
@@ -8262,7 +8315,7 @@ async function initFactorySettings() {
         if (modelNoEl) modelNoEl.value = settings.modelNo || '';
         if (instrumentIdEl) instrumentIdEl.value = settings.instrumentId || '';
         if (installationDateEl) installationDateEl.value = settings.installationDate || '';
-        if (firmwareEl) firmwareEl.value = 'RD-THT v1.0.0';
+        if (firmwareEl) firmwareEl.value = 'RD-com3.os.V.0.4.1';
         if (installedByEl) installedByEl.value = settings.installedBy || '';
         if (loadCellRangeEl) loadCellRangeEl.value = String(settings.loadCellRange || 500);
         var pwdDaysEl = document.getElementById('factory-password-reset-days');
@@ -8278,6 +8331,10 @@ async function initFactorySettings() {
         if (maxAdminsEl) maxAdminsEl.value = String(settings.maxAdmins || 2);
         if (maxSupervisorsEl) maxSupervisorsEl.value = String(settings.maxSupervisors || 3);
         if (maxQaEl) maxQaEl.value = String(settings.maxQa != null ? settings.maxQa : 3);
+
+        if (typeof syncFactoryInstallationDateDisplayFromIso === 'function') {
+            syncFactoryInstallationDateDisplayFromIso();
+        }
 
         console.log('[Factory Settings] Initialized with settings:', settings);
     } catch (e) {
@@ -8322,7 +8379,7 @@ async function saveFactorySettings() {
         const modelNo = modelNoEl && modelNoEl.value ? modelNoEl.value.trim() : '';
         const instrumentId = instrumentIdEl && instrumentIdEl.value ? instrumentIdEl.value.trim() : '';
         const installationDate = installationDateEl && installationDateEl.value ? installationDateEl.value : '';
-        const firmware = 'RD-THT v1.0.0';
+        const firmware = 'RD-com3.os.V.0.4.1';
         const installedBy = installedByEl && installedByEl.value ? installedByEl.value.trim() : '';
         const loadCellRange = parseInt(loadCellRangeEl?.value || 500, 10);
         const maxRecipes = Math.max(1, Math.min(999, parseInt(maxRecipesEl?.value || 150, 10)));

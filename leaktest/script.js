@@ -12688,7 +12688,7 @@ function setFactorySettingsForm(settings) {
         var el = document.getElementById(pair[0]);
         if (!el) return;
         if (pair[1] === null) {
-            if (pair[0] === 'factory-firmware') el.value = 'RDA -LT v1.0.0';
+            if (pair[0] === 'factory-firmware') el.value = 'RD-com3.os.V.0.4.1';
             return;
         }
         if (pair[1] === 'installationDate') {
@@ -12834,7 +12834,7 @@ function saveFactorySettings() {
         modelNo: modelNoEl && modelNoEl.value ? modelNoEl.value.trim() : '',
         instrumentId: instrumentIdEl && instrumentIdEl.value ? instrumentIdEl.value.trim() : '',
         installationDate: installationDateIso || '',
-        firmware: 'RDA -LT v1.0.0',
+        firmware: 'RD-com3.os.V.0.4.1',
         installedBy: installedByEl && installedByEl.value ? installedByEl.value.trim() : '',
         maxRecipes: maxRecipes,
         maxUsers: maxUsers,

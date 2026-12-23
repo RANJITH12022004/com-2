@@ -189,7 +189,17 @@ def _confirm_msg(code):
         _CONFIRM_NO_MATCH: "Fingerprint mismatch",
         _CONFIRM_NOT_FOUND: "Fingerprint not found",
     }
-    return mapping.get(code, "Fingerprint sensor error ({})".format(code))
+    if code in mapping:
+        return mapping[code]
+    try:
+        code_num = int(code)
+        hex_code = "0x{:02X}".format(code_num)
+    except (TypeError, ValueError):
+        code_num = code
+        hex_code = str(code)
+    if _logger:
+        _logger.warning("[BIOMETRIC] Unlisted confirm code decimal=%s hex=%s", code_num, hex_code)
+    return "Fingerprint sensor error ({}). Try again. If this repeats, contact service.".format(code)
 
 
 def verify_sensor():
