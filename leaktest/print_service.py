@@ -501,18 +501,35 @@ def _append_two_column_pairs(lines: list, pairs: list, width: int) -> None:
     col_w = max(18, (width - gap) // 2)
     value_w = max(8, col_w - 2)
 
+    def _is_pressure(label: str) -> bool:
+        return "(mmHg)" in label
+
     def _cell(label: Any, value: Any) -> str:
-        lbl = _truncate_with_ellipsis(label, 22)
+        # Keep pressure labels whole so the (mmHg) unit is never cut off.
+        lbl = str(label) if _is_pressure(str(label)) else _truncate_with_ellipsis(label, 22)
         val = _truncate_with_ellipsis(value, value_w)
         text = f"{lbl}: {val}".strip()
         return text.ljust(col_w)[:col_w]
 
+    def _needs_full_row(pair: tuple) -> bool:
+        label, value = pair
+        return _is_pressure(label) and len(f"{label}: {value}".strip()) > col_w
+
     normalized = [(str(k or "--"), str(v if v not in (None, "") else "--")) for k, v in pairs]
-    for i in range(0, len(normalized), 2):
-        left = _cell(normalized[i][0], normalized[i][1])
+    i = 0
+    while i < len(normalized):
+        pair = normalized[i]
+        if _needs_full_row(pair):
+            lines.append(f"{pair[0]}: {pair[1]}".strip())
+            i += 1
+            continue
+        left = _cell(pair[0], pair[1])
         right = ""
-        if i + 1 < len(normalized):
+        if i + 1 < len(normalized) and not _needs_full_row(normalized[i + 1]):
             right = _cell(normalized[i + 1][0], normalized[i + 1][1])
+            i += 2
+        else:
+            i += 1
         lines.append(left + (" " * gap) + right)
 
 
