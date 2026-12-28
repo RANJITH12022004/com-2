@@ -2727,6 +2727,31 @@ def get_member(member_id):
         return jsonify({"error": str(e)}), 500
 
 
+def _end_session_after_password_change(audit_logout=True):
+    """End the kiosk session after a password was saved so the user must log in again."""
+    try:
+        user = data_service.get_current_user()
+        if audit_logout and user:
+            un = (user.get("username") or user.get("name") or "").strip()
+            role = (user.get("role") or "").strip()
+            if not audit_service.is_hidden_factory_actor(un, role):
+                _audit_event(
+                    action="Logout",
+                    outcome="success",
+                    entity_type="session",
+                    entity_name="logout",
+                    details="User logged out after password change: {}".format(un),
+                    target_user=un,
+                )
+    except Exception:
+        app.logger.exception("audit logout after password change failed")
+    try:
+        data_service.delete_session_power_audit_pending()
+    except Exception:
+        pass
+    data_service.clear_current_user()
+
+
 @app.route("/api/data/members/<int:member_id>", methods=["PUT"])
 def update_member(member_id):
     try:
@@ -2744,6 +2769,8 @@ def update_member(member_id):
                 "error": "Use DELETE /api/data/members/{id} with admin verification to disable a member."
             }), 400
         is_self = _is_self_member(member_id)
+        # Read before the self-profile merge, which copies the stored password into the payload.
+        new_password_supplied = bool(str(member_data.get("password") or "").strip())
         if is_self:
             try:
                 member_data = _self_profile_payload_from_request(before_member, member_data)
@@ -2790,6 +2817,9 @@ def update_member(member_id):
             signature=sig,
         )
         safe = data_service.sanitize_member_for_client(updated) or dict(updated)
+        if new_password_supplied:
+            _end_session_after_password_change()
+            return jsonify({"id": member_id, "member": safe, "requireLogin": True}), 200
         return jsonify({"id": member_id, "member": safe}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
@@ -2961,7 +2991,8 @@ def reset_member_password_route(member_id):
         safe = data_service.sanitize_member_for_client(updated) if hasattr(data_service, "sanitize_member_for_client") else dict(updated)
         if isinstance(safe, dict):
             safe.pop("password", None)
-        return jsonify({"success": True, "member": safe, "mustChangePassword": True}), 200
+        _end_session_after_password_change()
+        return jsonify({"success": True, "member": safe, "mustChangePassword": True, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
@@ -3495,7 +3526,8 @@ def change_own_password():
             signature=sig,
         )
         safe = data_service.sanitize_member_for_client(updated) or dict(updated)
-        return jsonify({"ok": True, "member": safe}), 200
+        _end_session_after_password_change()
+        return jsonify({"ok": True, "member": safe, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -3542,7 +3574,8 @@ def password_expired_reset():
             details="Password reset after expiry",
             target_user=updated_member.get("username") or "",
         )
-        return jsonify({"ok": True, "member": safe_member}), 200
+        _end_session_after_password_change(audit_logout=False)
+        return jsonify({"ok": True, "member": safe_member, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -3585,8 +3618,6 @@ def mandatory_password_reset():
         user.pop("password", None)
         user.pop("creationPasswordSalt", None)
         user.pop("creationPasswordHash", None)
-        data_service.save_current_user(user)
-        data_service.write_session_power_audit_pending(user)
         safe_user = data_service.sanitize_member_for_client(user) or user
         _audit_event(
             action="Password reset",
@@ -3596,8 +3627,12 @@ def mandatory_password_reset():
             entity_name=member.get("username") or member.get("name") or "",
             details="Mandatory password reset completed",
             target_user=member.get("username") or "",
+            actor_user=user.get("username") or user.get("name") or "",
+            actor_role=user.get("role") or "",
         )
-        return jsonify({"ok": True, "user": safe_user}), 200
+        # Do not open a session here — the user must log in with the new password.
+        _end_session_after_password_change(audit_logout=False)
+        return jsonify({"ok": True, "user": safe_user, "requireLogin": True}), 200
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
     except Exception as e:
@@ -4105,6 +4140,9 @@ def update_own_profile():
             signature=sig,
         )
         safe = data_service.sanitize_member_for_client(updated) or dict(updated)
+        if password_changed:
+            _end_session_after_password_change()
+            return jsonify({"ok": True, "member": safe, "requireLogin": True}), 200
         return jsonify({"ok": True, "member": safe}), 200
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
