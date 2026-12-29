@@ -962,11 +962,13 @@
         _stopCalPressurePoll();
         window._calPressurePollId = setInterval(function () {
             var run = window._vacuumCalRun;
-            if (!run || run.phase === 'done' || run.phase === 'idle' || run.phase === 'prompt'
-                || run.phase === 'holding' || run.phase === 'applying') return;
+            // Keep the live value updating through the hold and gauge prompt.
+            if (!run || run.phase === 'done' || run.phase === 'idle' || run.phase === 'applying') return;
             if (typeof apiRequest !== 'function') return;
             apiRequest(API_BASE + '/api/hardware/status', { method: 'GET' }).then(function (res) {
                 if (!res || res.ok === false) return;
+                if (window._vacuumCalRun !== run || run._abortSaveInFlight
+                    || run.phase === 'done' || run.phase === 'idle' || run.phase === 'applying') return;
                 var raw = res.pressureMmHg != null ? res.pressureMmHg : res.pressure;
                 var v = parseFloat(raw);
                 if (isNaN(v)) return;
@@ -1126,8 +1128,7 @@
 
     function vacuumCalibrationHardwareMessage(ev) {
         var run = window._vacuumCalRun;
-        if (!run || run.phase === 'done' || run.phase === 'prompt'
-            || run.phase === 'holding' || run.phase === 'applying') return;
+        if (!run || run.phase === 'done' || run.phase === 'applying') return;
         try {
             var raw = ev.data;
             if (raw == null || raw === '') return;
