@@ -1158,7 +1158,7 @@ def _report_operated_by_username(report):
 
 
 def _report_operator_identity_keys(report):
-    """Logins that count as the person who ran the test. Factory is not exempt."""
+    """Logins that count as the person who ran the test. A factory session may approve its own report."""
     td = report.get("testData") if isinstance(report.get("testData"), dict) else {}
     keys = []
     for src in (td, report or {}):
@@ -2461,7 +2461,12 @@ def approve_report(report_id):
         if st != "pending":
             return jsonify({"ok": False, "error": "Invalid approval state"}), 400
         op_keys = _report_operator_identity_keys(report)
-        if verified_username and verified_username in op_keys:
+        # Same rule as the other product trees: factory may approve a report it ran.
+        if (
+            verified_username
+            and verified_username in op_keys
+            and _effective_request_role() != "factory"
+        ):
             _audit_self_approval_rejected(
                 "report",
                 verified,

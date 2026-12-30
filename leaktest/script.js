@@ -1411,10 +1411,11 @@ function setReportApprovePanelInteractionState(preview) {
     wireReportApproveVerifierListeners();
     var pending = isReportPendingApproval(preview);
     var isOp = isCurrentUserReportOperator(preview);
+    var isFactory = typeof isFactorySessionUser === 'function' && isFactorySessionUser();
     var fieldsEnabled = !!pending;
-    apprPanel.classList.toggle('is-operator-view', !!(pending && isOp));
+    apprPanel.classList.toggle('is-operator-view', !!(pending && isOp && !isFactory));
     var hintEl = document.getElementById('report-approve-operator-hint');
-    if (hintEl) hintEl.style.display = (pending && isOp) ? 'block' : 'none';
+    if (hintEl) hintEl.style.display = (pending && isOp && !isFactory) ? 'block' : 'none';
     ['#report-approve-remarks-input', 'input[name="report-approve-pass-fail"]',
         '#report-approve-verifier-username', '#report-approve-verifier-password'].forEach(function (sel) {
         apprPanel.querySelectorAll(sel).forEach(function (el) { el.disabled = !fieldsEnabled; });
@@ -7242,7 +7243,7 @@ function approveReportWithVerifier(reportId, passFail, remarks, verifyMethod) {
         });
     }
 
-    if (role === 'factory' && !isCurrentUserReportOperator(window._lastReportPreview)) {
+    if (role === 'factory') {
         return postReportApprove({}).then(function (data) { return data && data.ok; });
     }
 
